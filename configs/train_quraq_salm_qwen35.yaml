@@ -1,0 +1,92 @@
+# Quraq-SALM, experimental Speech-LLM (~4.89B text+audio, ~5.1B with projector)
+# Commercial-clean stack:
+#   - Audio Encoder: openai/whisper-large-v3-turbo (MIT, 50 Hz -> 4x projector -> 12.5 tok/s)
+#     [Drop-in alternative: nvidia/parakeet-tdt-0.6b-v3 FastConformer (CC-BY-4.0, 12.5 Hz -> 1x)]
+#   - LLM Backbone: issai/Qwen3.5-4B-Kazakh-OptimizedTokenizer (Apache-2.0, 4.25B text-only
+#     with unused ~0.33B vision encoder stripped, 264,192 vocab, 1.98x fewer KK tokens)
+#   - Memory Guard: chunked/fused Cross-Entropy (LigerKernel) required for 264,192 vocab.
+
+name: train_quraq_salm_qwen35
+architecture: speech_llm
+description: >-
+  Experimental Speech-LLM pairing an MIT 12.5 tok/s audio encoder with
+  issai/Qwen3.5-4B-Kazakh-OptimizedTokenizer (264k vocab, vision stripped, LigerKernel
+  chunked CE, subword-normalized CS loss, Canon B Mixed-Script orthography) on a multi-GPU server.
+require_non_sanctioned: true
+audio_only_stt: true
+base_model_repo: issai/Qwen3.5-4B-Kazakh-OptimizedTokenizer
+
+encoder:
+  pretrained_repo: openai/whisper-large-v3-turbo
+  encoder_type: whisper
+  license: MIT
+  num_params_b: 0.64
+  frame_rate_hz: 50.0
+  projector_downsample_factor: 4
+  conv_norm_type: layer_norm
+  streaming_mode: false
+  lookahead_ms: 0
+  freeze_during_warmup: true
+  enable_frame_lid_head: true
+  enable_aux_ctc_head: true
+
+llm:
+  pretrained_repo: issai/Qwen3.5-4B-Kazakh-OptimizedTokenizer
+  license: Apache-2.0
+  num_params_b: 4.25
+  vocab_size: 264192
+  hidden_size: 2560
+  has_vision_encoder: true
+  strip_vision_encoder: true
+  use_lora: false
+  lora_rank: 64
+  lora_alpha: 128
+  prompt_hotwords_enabled: true
+
+tokenizer:
+  tokenizer_type: hf_bpe
+  vocab_size: 264192
+  kazakh_cyrillic_chars: ["ә", "ғ", "қ", "ң", "ө", "ұ", "ү", "һ", "і"]
+  include_latin_alphabet: true
+  bpe_dropout: 0.0
+  byte_fallback: true
+  orthography_canon: canon_b_mixed_script
+
+dataloader:
+  format: lhotse_shar
+  data_mix_config: configs/data_mix_tier1_clean.yaml
+  use_duration_bucketing: true
+  batch_duration_s: 500.0
+  quadratic_duration_s: 25.0
+  num_buckets: 40
+  max_audio_duration_s: 28.0
+  min_audio_duration_s: 0.5
+  sample_rate_hz: 16000
+  num_workers_per_gpu: 8
+  gpu_mel_extraction: true
+  cache_pcm16_in_ram: false
+
+cluster:
+  gpus_per_node: 8
+  gpu_model: H200_SXM
+  precision: bf16
+  grad_accum_steps: 4
+
+loss:
+  primary_loss: cross_entropy
+  use_chunked_cross_entropy: true
+  chunked_ce_backend: liger_kernel
+  per_token_cs_weighting: true
+  subword_normalized_cs_weights: true
+  switch_boundary_lambda: 2.0
+  intra_word_hybrid_lambda: 3.0
+  utterance_cmi_weighting: false
+  max_utterance_cmi_weight: 3.0
+  aux_ctc_weight: 0.2
+  aux_frame_lid_weight: 0.15
+  frame_lid_boundary_jitter_frames: 1
+
+learning_rate: 0.0001
+warmup_steps: 500
+max_epochs: 5
+seed: 42

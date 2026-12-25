@@ -1,0 +1,69 @@
+Quraq
+Copyright 2026 Unbatch (https://unbatch.dev)
+
+This product includes software developed by Unbatch and released under
+the Apache License, Version 2.0 (see LICENSE).
+
+This repository contains software, evaluation tools and training recipes.
+It does not contain model weights or speech datasets. The assets below are
+used by the recipes or by the released models and stay under their own
+licences.
+
+Models the released weights are derived from
+------------------------------------------------------------------------
+- Qwen3-ASR-1.7B (Qwen/Qwen3-ASR-1.7B)
+  Qwen Team, Alibaba Cloud. Apache License 2.0.
+  Modified by Unbatch: fine-tuned; released as Quraq-1.7B.
+
+- Parakeet-TDT-0.6B-v3 (nvidia/parakeet-tdt-0.6b-v3)
+  NVIDIA Corporation. CC-BY-4.0.
+  Modified by Unbatch: encoder fine-tuned, new CTC head and vocabulary;
+  released as Quraq-Stream-0.6B.
+
+Models used to prepare training data
+------------------------------------------------------------------------
+- Qwen3-TTS-12Hz-1.7B-Base (Qwen/Qwen3-TTS-12Hz-1.7B-Base)
+  Qwen Team, Alibaba Cloud. Apache License 2.0.
+
+- Qwen3.5-4B-Kazakh-OptimizedTokenizer
+  (issai/Qwen3.5-4B-Kazakh-OptimizedTokenizer)
+  ISSAI, Nazarbayev University. Apache License 2.0.
+
+Datasets used to train the released models
+------------------------------------------------------------------------
+- Kazakh Speech Corpus 2 (issai/Kazakh_Speech_Corpus_2) in the punctuated
+  version govnejri/kazakh_speech_mfa_punctuation
+  ISSAI, Nazarbayev University; Jeti Labs. MIT License.
+
+- YODAS-Granary (espnet/yodas-granary), derived from YODAS2 and Granary
+  ESPnet contributors; NVIDIA Corporation. CC-BY-3.0.
+
+- farabi-lab/kazakh-stt
+  Farabi Lab. Academic Free License 3.0.
+
+- ToneBooks (Vikhrmodels/ToneBooks)
+  VikhrModels. Apache License 2.0.
+
+- SOVA RuDevices (bond005/sova_rudevices)
+  SOVA; packaged by bond005. CC-BY-4.0.
+
+Changes: audio was resampled to 16 kHz, cut, joined and augmented; text was
+normalised, and punctuation was restored where the source had none.
+
+Datasets used only for evaluation
+------------------------------------------------------------------------
+- FLEURS (google/fleurs). Google LLC. CC-BY-4.0.
+- Tim2190/kazakh-codeswitch-asr. CC-BY-4.0.
+- InflexionLab/Aralas. CC-BY-NC-4.0.
+- Joarnixon/open-stt-calls. No licence stated by the author.
+
+Other models and datasets supported by the recipes
+------------------------------------------------------------------------
+- OpenAI Whisper large-v3 and large-v3-turbo. MIT / Apache License 2.0.
+- CosyVoice2-0.5B (FunAudioLLM). Apache License 2.0.
+- Voxtral-Mini-4B-Realtime-2602 (Mistral AI). Apache License 2.0.
+- KazakhTTS2 (ISSAI). CC-BY-4.0.
+- LibriSpeech, LibriHeavy, LibriTTS-R. CC-BY-4.0.
+- People's Speech, CC-BY part only (MLCommons). CC-BY-4.0.
+- AMI Meeting Corpus. CC-BY-4.0.
+- VoxPopuli, Mozilla Common Voice, OpenSLR SLR96. CC0-1.0 / public domain.

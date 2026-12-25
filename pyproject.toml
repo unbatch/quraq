@@ -1,0 +1,91 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "quraq"
+version = "1.0.0"
+description = "Trilingual Kazakh-Russian-English code-switching Speech-to-Text framework, data/eval engine, and training recipes by Unbatch."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.11"
+authors = [
+    { name = "Unbatch", email = "hello@unbatch.dev" },
+]
+keywords = ["asr", "stt", "speech-to-text", "kazakh", "russian", "english", "code-switching", "speech-llm"]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: Apache Software License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "PyYAML>=6.0.2",
+]
+
+[project.optional-dependencies]
+stream = [
+    "torch>=2.6.0",
+    "transformers>=5.23.0",
+    "safetensors>=0.5.0",
+    "huggingface-hub>=0.30.0",
+    "sentencepiece>=0.2.0",
+    "soundfile>=0.13.0",
+    "scipy>=1.14.0",
+]
+train = [
+    "torch>=2.6.0",
+    "safetensors>=0.5.0",
+    "transformers>=5.23.0",
+    "accelerate>=1.3.0",
+    "peft>=0.14.0",
+    "lhotse>=1.29.0",
+    "datasets>=3.2.0",
+    "sentencepiece>=0.2.0",
+    "soundfile>=0.13.0",
+    "scipy>=1.14.0",
+]
+dev = [
+    "pytest>=8.3.0",
+    "ruff>=0.9.0",
+    "ty>=1.5.0",
+]
+
+[project.scripts]
+quraq = "quraq.cli:main"
+
+[project.urls]
+Homepage = "https://unbatch.dev"
+Repository = "https://github.com/unbatch/quraq"
+Issues = "https://github.com/unbatch/quraq/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/quraq"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "S", "C4", "SIM"]
+ignore = ["S101"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S108"]
+
+[tool.ty.environment]
+python-version = "3.11"
+
+[tool.ty.src]
+include = ["src"]

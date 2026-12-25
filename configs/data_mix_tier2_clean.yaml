@@ -1,0 +1,245 @@
+# Quraq Tier 2 data mix: licence whitelist and target weights for the 1.0 models (see docs/TRAINING.md)
+# Strictly permissive/commercial licenses: MIT, Apache-2.0, AFL-3.0, CC-BY-4.0, CC-BY-3.0, CC0-1.0.
+# Adds mobile-phone KK (farabi-lab/kazakh-stt) and noisy-device RU (bond005/sova_rudevices)
+# for telephony/call-center and real-world acoustic robustness.
+# Validated end-to-end by quraq.data.license_gate.load_and_validate_mix_yaml().
+
+name: quraq-data-mix-tier2-clean
+policy_mode: commercial_clean
+allow_rd_only_aralas: false
+allow_share_alike: false
+allow_non_commercial_rd: false
+require_non_sanctioned: true
+commercial_release_allowed: true
+orthography_canon: canon_b_mixed_script
+target_hours_total: 4200
+max_synthetic_share: 0.20
+
+base_models:
+  - nvidia/parakeet-tdt-0.6b-v3
+  - openai/whisper-large-v3-turbo
+  - Qwen/Qwen3-ASR-1.7B
+  - issai/Qwen3.5-4B-Kazakh-OptimizedTokenizer
+  - mistralai/Voxtral-Mini-4B-Realtime
+
+# Aggregate domain summary (exact weights enforced in `datasets:` below; sums to 1.00)
+# 40% KK / 28% RU / 14% EN / 18% Synth+Splice CS (0% Aralas, <= 20% synthetic cap)
+sampling_weights:
+  kk: 0.40
+  ru: 0.28
+  en: 0.14
+  cs_real_aralas: 0.00
+  cs_synth_and_splice: 0.18
+
+datasets:
+  # --- Kazakh (KK: 0.40 total) ---
+  - id: govnejri/kazakh_speech_mfa_punctuation
+    role: train
+    lang: kk
+    weight: 0.28
+    license: MIT
+    split: train
+    approx_hours: 1110
+    dedup_exclude_splits:
+      - issai/Kazakh_Speech_Corpus_2:test
+    notes: "KSC2 derivative with restored punctuation and MFA word timestamps; verify hash exclusion against KSC2 test."
+
+  - id: farabi-lab/kazakh-stt
+    role: train
+    lang: kk
+    weight: 0.12
+    license: AFL-3.0
+    split: train
+    approx_hours: 554
+    notes: "Mobile-phone Kazakh speech corpus (OSI-approved permissive AFL-3.0, gated=auto)."
+
+  # --- Russian (RU: 0.28 total) ---
+  - id: espnet/yodas-granary
+    role: train
+    lang: ru
+    weight: 0.14
+    subset: Russian
+    license: CC-BY-3.0
+    manifest_license: CC-BY-4.0
+    split: asr_only
+    approx_hours: 800
+    notes: "Cleaned YODAS2-RU subset with full punctuation and capitalization (asr_only split)."
+
+  - id: bond005/sova_rudevices
+    role: train
+    lang: ru
+    weight: 0.08
+    license: CC-BY-4.0
+    split: train
+    approx_hours: 150
+    notes: "Commercial-clean noisy-device Russian speech (unpunctuated, 16 kHz); test split held out for telephony eval."
+
+  - id: Vikhrmodels/ToneBooks
+    role: train
+    lang: ru
+    weight: 0.04
+    license: Apache-2.0
+    split: train
+    approx_hours: 179
+    notes: "Clean expressive audiobooks with punctuation."
+
+  - id: SLR96/RuLS
+    role: train
+    lang: ru
+    weight: 0.02
+    license: CC0-1.0
+    split: train
+    approx_hours: 98
+
+  # --- English (EN: 0.14 total) ---
+  - id: espnet/yodas-granary
+    role: train
+    lang: en
+    weight: 0.05
+    subset: English
+    license: CC-BY-3.0
+    manifest_license: CC-BY-4.0
+    split: asr_only
+    approx_hours: 400
+    notes: "Cleaned YODAS2-EN subset with full punctuation and capitalization (asr_only split)."
+
+  - id: openslr/librispeech_asr
+    role: train
+    lang: en
+    weight: 0.03
+    license: CC-BY-4.0
+    split: train-clean-100+train-clean-360+train-other-500
+    approx_hours: 500
+
+  - id: edinburghcstr/ami
+    role: train
+    lang: en
+    weight: 0.03
+    license: CC-BY-4.0
+    split: train
+    approx_hours: 100
+    notes: "Non-native accented English and workplace meetings (IHM + SDM)."
+
+  - id: facebook/voxpopuli
+    role: train
+    lang: en
+    weight: 0.03
+    subset: en
+    license: CC0-1.0
+    split: train
+    approx_hours: 200
+
+  # --- Synthetic TTS + MFA Splice Code-Switching + Long-Form Stitch (0.18 total <= 0.20 cap) ---
+  - id: quraq/synth_tts_cs_tier1
+    role: train
+    lang: cs
+    weight: 0.08
+    is_synthetic: true
+    tts_model: Qwen/Qwen3-TTS-12Hz-1.7B-Base
+    alt_tts_model: FunAudioLLM/CosyVoice2-0.5B
+    approx_hours: 180
+    declared_license:
+      verified: true
+      spdx: Apache-2.0 AND MIT
+      tier: green
+      commercial_allowed: true
+      is_synthetic: true
+      is_share_alike: false
+      is_non_commercial: false
+      requires_legal_signoff: false
+    kk_studio_base:
+      id: issai/KazakhTTS2
+      license: CC-BY-4.0
+      approx_hours: 271
+      notes: "Studio-grade KK TTS corpus (never train 24 kHz TTS on noisy 16 kHz ASR KSC2)."
+    multilingual_replay:
+      share_range: [0.30, 0.50]
+      sources:
+        - id: Vikhrmodels/ToneBooks
+          license: Apache-2.0
+        - id: openslr/libritts_r
+          license: CC-BY-4.0
+    pronunciation_frontend:
+      enabled: true
+      preserve_dual_text_pair: true
+      notes: "Feed phonetized Cyrillic (including KZ banking/e-gov hybrids) to TTS while retaining Canon B Mixed-Script as ASR target."
+    target_en_token_density: [0.15, 0.30]
+    quality_gates:
+      min_distill_mos: 3.2
+      max_roundtrip_cer: 0.15
+      dual_independent_teachers:
+        - openai/whisper-large-v3
+        - nvidia/parakeet-tdt-0.6b-v3
+
+  - id: quraq/mfa_splice_cs_tier1
+    role: train
+    lang: cs
+    weight: 0.08
+    is_synthetic: true
+    approx_hours: 180
+    declared_license:
+      verified: true
+      spdx: MIT AND Apache-2.0 AND CC-BY-3.0
+      tier: green
+      commercial_allowed: true
+      is_synthetic: true
+      is_share_alike: false
+      is_non_commercial: false
+      requires_legal_signoff: false
+    scope:
+      - inter_sentential
+      - clause_boundary_intra_sentential
+    monolingual_control_ratio_min: 1.0
+    notes: "Require >= 1:1 monolingual splice controls (KK+KK, RU+RU, EN+EN) through identical splice/RMS/fade/noise pipeline."
+    acoustic_matching:
+      match_gender: true
+      max_delta_f0_hz: 20.0
+      speaking_rate_tolerance_pct: 15.0
+      lufs_match: true
+      shared_rir_and_noise: true
+
+  - id: quraq/long_form_stitch_tier2
+    role: train
+    lang: cs
+    weight: 0.02
+    is_synthetic: true
+    approx_hours: 40
+    declared_license:
+      verified: true
+      spdx: MIT AND CC-BY-3.0
+      tier: green
+      commercial_allowed: true
+      is_synthetic: true
+      is_share_alike: false
+      is_non_commercial: false
+      requires_legal_signoff: false
+    notes: "Long-form 12-26 s duration stitch of Clean-Room same-speaker utterances (counted conservatively under max_synthetic_share <= 0.20)."
+
+augmentations:
+  spec_augment: true
+  speed_perturb: [0.9, 1.0, 1.1]
+  telephony_codec_prob: 0.25
+  telephony_codecs: [g711_ulaw, g711_alaw, gsm_narrowband]
+  long_form_stitch:
+    enabled: true
+    target_duration_s: [12.0, 26.0]
+    pause_ms: [250, 750]
+    same_speaker_only: true
+
+blocked_sources:
+  - id: InflexionLab/Aralas
+    reason: "CC-BY-NC-4.0 non-commercial."
+  - id: Joarnixon/open-stt-calls
+    reason: "No licence stated; evaluation only."
+  - id: baisalovar/Tynda-Synth-kk-ru
+    reason: "CC-BY-NC-4.0 non-commercial."
+  - id: gtroiani/MultCorSKL
+    reason: "CC-BY-NC-SA-4.0 non-commercial."
+  - id: snakers4/open_stt
+    reason: "CC-BY-NC non-commercial."
+  - id: openslr/SLR140
+    reason: "CC-BY-SA-3.0 US copyleft ShareAlike."
+  - id: SWivid/F5-TTS
+    reason: "CC-BY-NC-4.0 weights trained on Emilia."
+  - id: facebook/mms-tts-kaz
+    reason: "CC-BY-NC-4.0 non-commercial."

@@ -1,0 +1,28 @@
+[package]
+name = "quraq-dataprep"
+description = "Zero-GIL parallel audio manifest auditor, WAV/FLAC inspector, energy VAD splitter, and corpus planner for Quraq."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+clap.workspace = true
+claxon.workspace = true
+hex.workspace = true
+hound.workspace = true
+rayon.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+unicode-normalization.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

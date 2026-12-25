@@ -1,0 +1,203 @@
+# Quraq Tier 1 R&D-Only Data Mix (Includes InflexionLab/Aralas for Research/Diagnostics)
+# WARNING: NOT FOR COMMERCIAL RELEASE. Checkpoints trained on this mix are strictly R&D-only.
+# Standalone resolved config validated by quraq.data.license_gate.load_and_validate_mix_yaml().
+
+name: quraq-data-mix-tier1-rd
+policy_mode: rd_only
+allow_rd_only_aralas: true
+allow_share_alike: false
+allow_non_commercial_rd: false
+require_non_sanctioned: true
+commercial_release_allowed: false
+orthography_canon: canon_b_mixed_script
+target_hours_total: 3650
+max_synthetic_share: 0.20
+
+base_models:
+  - nvidia/parakeet-tdt-0.6b-v3
+  - openai/whisper-large-v3-turbo
+  - Qwen/Qwen3-ASR-1.7B
+  - issai/Qwen3.5-4B-Kazakh-OptimizedTokenizer
+  - mistralai/Voxtral-Mini-4B-Realtime
+
+# Aggregate domain summary (exact weights enforced in `datasets:` below; sums to 1.00)
+# 35% KK / 25% RU / 15% EN / 10% Aralas (R&D-only) / 15% Synth+Splice CS (<= 20% cap)
+sampling_weights:
+  kk: 0.35
+  ru: 0.25
+  en: 0.15
+  cs_real_aralas: 0.10
+  cs_synth_and_splice: 0.15
+
+rd_only_warnings:
+  license: "InflexionLab/Aralas is CC-BY-NC-4.0 and its transcripts come from a third-party ASR service."
+  speaker_disjoint_split_warning: >-
+    InflexionLab/Aralas official splits contain 601 split-speaker entries across 557 unique speakers
+    (44 excess entries -> 22 to 44 overlapping speakers across train/dev/test). You MUST compute the
+    exact speaker overlap from speakers[], build a connected (channel, speakers) graph, and enforce
+    a strict speaker-disjoint train/dev/test split before training or reporting metrics.
+  long_window_resegmentation: >-
+    Aralas windows reach 141.47s (median 14.34s, p95 17.44s). Resegment all windows > 28.0s via
+    words[].start/end cascade rules without ever cutting inside an adjacent cs_active switch pair.
+
+datasets:
+  # --- Kazakh (KK: 0.35 total) ---
+  - id: govnejri/kazakh_speech_mfa_punctuation
+    role: train
+    lang: kk
+    weight: 0.34
+    license: MIT
+    split: train
+    approx_hours: 1110
+    dedup_exclude_splits:
+      - issai/Kazakh_Speech_Corpus_2:test
+
+  - id: common_voice_kk
+    role: train
+    lang: kk
+    weight: 0.01
+    license: CC0-1.0
+    split: train
+    approx_hours: 4
+
+  # --- Russian (RU: 0.25 total) ---
+  - id: espnet/yodas-granary
+    role: train
+    lang: ru
+    weight: 0.16
+    subset: Russian
+    license: CC-BY-3.0
+    manifest_license: CC-BY-4.0
+    split: train
+    approx_hours: 800
+
+  - id: Vikhrmodels/ToneBooks
+    role: train
+    lang: ru
+    weight: 0.04
+    license: Apache-2.0
+    split: train
+    approx_hours: 179
+
+  - id: SLR96/RuLS
+    role: train
+    lang: ru
+    weight: 0.025
+    license: CC0-1.0
+    split: train
+    approx_hours: 98
+
+  - id: common_voice_ru
+    role: train
+    lang: ru
+    weight: 0.025
+    license: CC0-1.0
+    split: train
+    approx_hours: 150
+
+  # --- English (EN: 0.15 total) ---
+  - id: openslr/librispeech_asr
+    role: train
+    lang: en
+    weight: 0.07
+    license: CC-BY-4.0
+    split: train-clean-100+train-clean-360+train-other-500
+    approx_hours: 500
+
+  - id: edinburghcstr/ami
+    role: train
+    lang: en
+    weight: 0.03
+    license: CC-BY-4.0
+    split: train
+    approx_hours: 100
+
+  - id: facebook/voxpopuli
+    role: train
+    lang: en
+    weight: 0.025
+    subset: en
+    license: CC0-1.0
+    split: train
+    approx_hours: 200
+
+  - id: MLCommons/peoples_speech
+    role: train
+    lang: en
+    weight: 0.025
+    shard_filter: cc_by_only
+    cc_by_only: true
+    license: CC-BY-4.0
+    split: train
+    approx_hours: 150
+
+  # --- Real CS (R&D-Only: 0.10 total) ---
+  - id: InflexionLab/Aralas
+    role: train
+    lang: cs
+    weight: 0.10
+    rd_only: true
+    split: train_speaker_disjoint
+    approx_hours: 140.4
+    max_window_duration_s: 28.0
+    speaker_disjoint_enforced: true
+    metadata_contract:
+      word_timestamps: true
+      word_lang_tags: true
+      word_cs_active: true
+      word_morph_type: true
+      mask_ignored_morph_types: [none, other]
+      mask_cs_active_false: true
+      frame_lid_boundary_jitter_frames: 1
+
+  # --- Synthetic TTS + MFA Splice CS (0.15 total <= 0.20 cap) ---
+  - id: quraq/synth_tts_cs_tier1
+    role: train
+    lang: cs
+    weight: 0.075
+    is_synthetic: true
+    tts_model: Qwen/Qwen3-TTS-12Hz-1.7B-Base
+    approx_hours: 180
+    declared_license:
+      verified: true
+      spdx: Apache-2.0 AND MIT
+      tier: green
+      commercial_allowed: true
+      is_synthetic: true
+      is_share_alike: false
+      is_non_commercial: false
+      requires_legal_signoff: false
+    kk_studio_base:
+      id: issai/KazakhTTS2
+      license: CC-BY-4.0
+      approx_hours: 271
+    multilingual_replay:
+      share_range: [0.30, 0.50]
+      sources:
+        - id: Vikhrmodels/ToneBooks
+          license: Apache-2.0
+        - id: openslr/libritts_r
+          license: CC-BY-4.0
+
+  - id: quraq/mfa_splice_cs_tier1
+    role: train
+    lang: cs
+    weight: 0.075
+    is_synthetic: true
+    approx_hours: 180
+    declared_license:
+      verified: true
+      spdx: MIT AND Apache-2.0 AND CC-BY-3.0
+      tier: green
+      commercial_allowed: true
+      is_synthetic: true
+      is_share_alike: false
+      is_non_commercial: false
+      requires_legal_signoff: false
+    monolingual_control_ratio_min: 1.0
+
+augmentations:
+  spec_augment: true
+  speed_perturb: [0.9, 1.0, 1.1]
+  telephony_codec_prob: 0.15
+  telephony_codecs: [g711_ulaw, g711_alaw, amr_nb, opus_8kbps]

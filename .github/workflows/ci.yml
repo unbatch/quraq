@@ -1,0 +1,180 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  quality-and-tests:
+    name: Python ${{ matrix.python-version }} (ruff, ty, pytest)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.13"]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install Python ${{ matrix.python-version }}
+        run: uv python install ${{ matrix.python-version }}
+
+      - name: Sync dependencies
+        run: uv sync --extra dev --python ${{ matrix.python-version }}
+
+      - name: Ruff lint
+        run: uv run --python ${{ matrix.python-version }} ruff check src tests
+
+      - name: Ruff format check
+        run: uv run --python ${{ matrix.python-version }} ruff format --check src tests
+
+      - name: Ty static type check
+        run: uv run --python ${{ matrix.python-version }} ty check src
+
+      - name: Pytest suite
+        run: uv run --python ${{ matrix.python-version }} pytest
+
+  rust-workspace:
+    name: Rust Workspace (fmt, clippy, test, doc, native bridge)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Rust format check
+        run: cargo fmt --all -- --check
+
+      - name: Rust clippy (-D warnings)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Rust workspace tests
+        run: cargo test --workspace --locked
+
+      - name: Rustdoc (-D warnings)
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --workspace --no-deps --locked
+
+      - name: Build release binaries
+        run: cargo build --workspace --release --locked
+
+      - name: Install uv for cross-language native smoke test
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Cross-language Rust-Python native bridge smoke test
+        run: |
+          uv python install 3.13
+          uv sync --extra dev --python 3.13
+          uv run --python 3.13 quraq native info
+          uv run --python 3.13 python -c "import json, subprocess; out = subprocess.check_output(['quraq', 'native', 'bench', '--pairs', '60', '--tokens-per-seq', '60', '--dataprep-files', '50', '--threads', '4'], text=True); data = json.loads(out); assert data['alignment']['native_available'] is True and data['alignment']['parity_exact'] is True and data['dataprep']['available'] is True and data['dataprep']['num_files'] == 50, data; print('Native smoke OK:', data['alignment']['speedup'], 'x align,', data['dataprep']['files_per_sec'], 'files/s')"
+
+  scripts-and-security:
+    name: Scripts & IP/Secret Leak Audit
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Bash syntax check
+        run: bash -n scripts/gpu_node_check.sh
+
+      - name: ShellCheck audit
+        run: shellcheck -S warning scripts/gpu_node_check.sh
+
+      - name: Security & IP Leak Scan
+        shell: python3 {0}
+        run: |
+          import pathlib
+          import re
+          import subprocess
+          import sys
+
+          root = pathlib.Path(".").resolve()
+          tracked = subprocess.check_output(["git", "ls-files", "-z"], text=False).split(b"\x00")
+          files = [root / p.decode("utf-8") for p in tracked if p]
+
+          forbidden_names = [
+              re.compile(r"^\.env$"),
+              re.compile(r"^\.env\.(?!example$).+"),
+              re.compile(r"\.priv\.json$"),
+              re.compile(r"\.key$"),
+              re.compile(r"\.pem$"),
+              re.compile(r"\.p12$"),
+              re.compile(r"\.pfx$"),
+              re.compile(r"\.lic$"),
+              re.compile(r"^contacts\.json$"),
+          ]
+
+          content_rules = [
+              (
+                  "Private Key Material",
+                  re.compile("-----BEGIN " + "(?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?" + "PRIVATE KEY-----"),
+              ),
+              (
+                  "Hugging Face Access Token",
+                  re.compile(r"(?<![A-Za-z0-9_])" + "hf" + r"_[A-Za-z0-9]{20,}"),
+              ),
+              (
+                  "GitHub Access Token",
+                  re.compile(
+                      r"(?<![A-Za-z0-9_])(?:" + "ghp" + r"_[A-Za-z0-9]+|" + "github_pat" + r"_[A-Za-z0-9_]+)"
+                  ),
+              ),
+          ]
+
+          violations: list[str] = []
+          for path in files:
+              if not path.is_file():
+                  continue
+              rel = path.relative_to(root).as_posix()
+              for pat in forbidden_names:
+                  if pat.search(path.name):
+                      violations.append(f"[FILENAME] {rel} matched {pat.pattern}")
+
+              data = path.read_bytes()
+              if data.startswith(b"\xff\xfe"):
+                  text = data[2:].decode("utf-16-le", errors="ignore")
+              elif data.startswith(b"\xfe\xff"):
+                  text = data[2:].decode("utf-16-be", errors="ignore")
+              elif b"\x00" in data[:8192]:
+                  continue
+              else:
+                  text = data.decode("utf-8", errors="ignore")
+
+              for label, pat in content_rules:
+                  if pat.search(text):
+                      violations.append(f"[CONTENT: {label}] {rel}")
+
+          if violations:
+              print("Security & IP Leak Scan FAILED:", file=sys.stderr)
+              for item in violations:
+                  print(f"  - {item}", file=sys.stderr)
+              sys.exit(1)
+
+          print(f"Security & IP Leak Scan PASSED ({len(files)} tracked files checked, 0 violations).")

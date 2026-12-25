@@ -1,0 +1,87 @@
+# Quraq Fast Speech-LLM: Qwen/Qwen3-ASR-1.7B (2.0B total, Apache-2.0)
+# Single-server multi-GPU, Canon B Mixed-Script + prompt hotword biasing.
+
+name: train_quraq_qwen3_asr
+architecture: speech_llm
+description: >-
+  Fast Speech-LLM fine-tuning recipe on Qwen/Qwen3-ASR-1.7B
+  (2.0B total params with AuT audio encoder, Apache-2.0) using DDP on a multi-GPU server,
+  Canon B Mixed-Script orthography, hotword prompting, and subword-normalized CS CE loss.
+require_non_sanctioned: true
+audio_only_stt: true
+base_model_repo: Qwen/Qwen3-ASR-1.7B
+
+encoder:
+  pretrained_repo: Qwen/Qwen3-ASR-1.7B
+  encoder_type: aut
+  license: Apache-2.0
+  num_params_b: 0.32
+  frame_rate_hz: 12.5
+  projector_downsample_factor: 1
+  conv_norm_type: layer_norm
+  streaming_mode: false
+  lookahead_ms: 0
+  freeze_during_warmup: false
+  enable_frame_lid_head: false
+  enable_aux_ctc_head: false
+
+llm:
+  pretrained_repo: Qwen/Qwen3-ASR-1.7B
+  license: Apache-2.0
+  num_params_b: 1.72
+  vocab_size: 151936
+  hidden_size: 2048
+  has_vision_encoder: false
+  strip_vision_encoder: true
+  use_lora: false
+  lora_rank: 64
+  lora_alpha: 128
+  prompt_hotwords_enabled: true
+
+tokenizer:
+  tokenizer_type: hf_bpe
+  vocab_size: 151936
+  kazakh_cyrillic_chars: ["ә", "ғ", "қ", "ң", "ө", "ұ", "ү", "һ", "і"]
+  include_latin_alphabet: true
+  bpe_dropout: 0.0
+  byte_fallback: true
+  orthography_canon: canon_b_mixed_script
+
+dataloader:
+  format: lhotse_shar
+  data_mix_config: configs/data_mix_tier1_clean.yaml
+  use_duration_bucketing: true
+  batch_duration_s: 600.0
+  quadratic_duration_s: 25.0
+  num_buckets: 40
+  max_audio_duration_s: 30.0
+  min_audio_duration_s: 0.5
+  sample_rate_hz: 16000
+  num_workers_per_gpu: 8
+  gpu_mel_extraction: true
+  cache_pcm16_in_ram: false
+
+cluster:
+  gpus_per_node: 8
+  gpu_model: H200_SXM
+  precision: bf16
+  grad_accum_steps: 2
+
+loss:
+  primary_loss: cross_entropy
+  use_chunked_cross_entropy: true
+  chunked_ce_backend: liger_kernel
+  per_token_cs_weighting: true
+  subword_normalized_cs_weights: true
+  switch_boundary_lambda: 2.0
+  intra_word_hybrid_lambda: 3.0
+  utterance_cmi_weighting: false
+  max_utterance_cmi_weight: 3.0
+  aux_ctc_weight: 0.0
+  aux_frame_lid_weight: 0.0
+  frame_lid_boundary_jitter_frames: 1
+
+learning_rate: 0.00015
+warmup_steps: 400
+max_epochs: 5
+seed: 42

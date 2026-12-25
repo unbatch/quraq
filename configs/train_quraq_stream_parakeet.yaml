@@ -1,0 +1,78 @@
+# Quraq Fast Streaming / Batch Engine: Parakeet-TDT 0.6B (CC-BY-4.0)
+# Extends nvidia/parakeet-tdt-0.6b-v3 (EN + RU) with all 9 Kazakh Cyrillic graphemes,
+# cache-aware layer_norm FastConformer, utterance CMI weighting, and Lhotse Shar 800s/GPU.
+
+name: train_quraq_stream_parakeet
+architecture: tdt
+description: >-
+  Fast streaming/batch TDT transducer built on nvidia/parakeet-tdt-0.6b-v3
+  (CC-BY-4.0) with a shared KK+RU+EN SentencePiece Unigram vocabulary (6,144 tokens + BPE
+  dropout 0.15), layer_norm conv modules for cache-aware streaming,
+  utterance-level CMI weighting, auxiliary CTC + Frame-LID heads, and Lhotse Shar 800s/GPU.
+require_non_sanctioned: true
+audio_only_stt: true
+base_model_repo: nvidia/parakeet-tdt-0.6b-v3
+
+encoder:
+  pretrained_repo: nvidia/parakeet-tdt-0.6b-v3
+  encoder_type: fastconformer
+  license: CC-BY-4.0
+  num_params_b: 0.60
+  frame_rate_hz: 12.5
+  projector_downsample_factor: 1
+  conv_norm_type: layer_norm
+  streaming_mode: true
+  lookahead_ms: 560
+  freeze_during_warmup: true
+  enable_frame_lid_head: true
+  enable_aux_ctc_head: true
+
+llm: null
+
+tokenizer:
+  tokenizer_type: sentencepiece_unigram
+  vocab_size: 6144
+  kazakh_cyrillic_chars: ["ә", "ғ", "қ", "ң", "ө", "ұ", "ү", "һ", "і"]
+  include_latin_alphabet: true
+  bpe_dropout: 0.15
+  byte_fallback: true
+  orthography_canon: canon_b_mixed_script
+
+dataloader:
+  format: lhotse_shar
+  data_mix_config: configs/data_mix_tier1_clean.yaml
+  use_duration_bucketing: true
+  batch_duration_s: 800.0
+  quadratic_duration_s: 25.0
+  num_buckets: 40
+  max_audio_duration_s: 30.0
+  min_audio_duration_s: 0.5
+  sample_rate_hz: 16000
+  num_workers_per_gpu: 8
+  gpu_mel_extraction: true
+  cache_pcm16_in_ram: true
+
+cluster:
+  gpus_per_node: 8
+  gpu_model: H200_SXM
+  precision: bf16
+  grad_accum_steps: 1
+
+loss:
+  primary_loss: tdt
+  use_chunked_cross_entropy: false
+  chunked_ce_backend: none
+  per_token_cs_weighting: false
+  subword_normalized_cs_weights: true
+  switch_boundary_lambda: 2.0
+  intra_word_hybrid_lambda: 3.0
+  utterance_cmi_weighting: true
+  max_utterance_cmi_weight: 3.0
+  aux_ctc_weight: 0.3
+  aux_frame_lid_weight: 0.15
+  frame_lid_boundary_jitter_frames: 1
+
+learning_rate: 0.0005
+warmup_steps: 1000
+max_epochs: 20
+seed: 42

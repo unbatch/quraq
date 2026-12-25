@@ -1,0 +1,27 @@
+# The 11 evaluation suites behind docs/BENCHMARKS.md.
+# See "Run it yourself" there for how to build and score them.
+
+name: quraq-eval-suite
+version: "1.0"
+language: auto
+decoding:
+  quraq-1.7b: {method: greedy, max_new_tokens: 256}
+  quraq-stream-0.6b: {method: ctc_greedy}
+
+suites:
+  - {name: fleurs_kk, dataset: google/fleurs, subset: kk_kz, split: test, samples: 856, license: CC-BY-4.0}
+  - {name: fleurs_ru, dataset: google/fleurs, subset: ru_ru, split: test, samples: 775, license: CC-BY-4.0}
+  - {name: fleurs_en, dataset: google/fleurs, subset: en_us, split: test, samples: 647, license: CC-BY-4.0}
+  - {name: tim2190_cs, dataset: Tim2190/kazakh-codeswitch-asr, split: test, samples: 31, license: CC-BY-4.0}
+  - name: aralas_test_disjoint
+    dataset: InflexionLab/Aralas
+    split: test
+    samples: 402
+    license: CC-BY-NC-4.0
+    notes: "Speakers that also appear in train or dev are removed; clips are cut to 28 s."
+  - {name: farabi_kk, dataset: farabi-lab/kazakh-stt, split: test, samples: 500, ids: configs/eval_farabi_kk_ids.txt, license: AFL-3.0}
+  - {name: sova_ru, dataset: bond005/sova_rudevices, split: test, samples: 500, license: CC-BY-4.0}
+  - {name: open_calls_ru, dataset: Joarnixon/open-stt-calls, split: train, samples: 500, license: not stated}
+  - {name: tel8k_fleurs_kk, derived_from: fleurs_kk, samples: 856, degradation: telephony_8k}
+  - {name: tel8k_fleurs_ru, derived_from: fleurs_ru, samples: 775, degradation: telephony_8k}
+  - {name: tel8k_tim2190_cs, derived_from: tim2190_cs, samples: 31, degradation: telephony_8k}
