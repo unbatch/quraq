@@ -1,6 +1,6 @@
 # Benchmarks
 
-Results of Quraq 1.0 on 11 test sets, measured on the published weights with the code in this repository.
+Results of Quraq 1.0 on 11 test sets, measured on the published weights with the code in this repository. Every clip is at most 43 s long and contains speech. Long recordings and recordings without speech are covered [separately](#long-recordings-and-recordings-without-speech).
 
 ## Summary
 
@@ -91,7 +91,7 @@ F1 score, higher is better. Only the FLEURS sets are listed, because the other r
 | `aralas_test_disjoint` | 1.7B | 38.2% | 7.9% | 13.0% | 0 | 3 | 11 |
 | `aralas_test_disjoint` | Stream | 42.8% | 17.6% | 3.9% | 0 | 0 | 22 |
 
-*Repeats* are transcripts with a looped phrase. *Cut short* are transcripts with less than half of the reference words, counted for references of eight words or more.
+*Repeats* are transcripts with a looped phrase. *Cut short* are transcripts with less than half of the reference words, counted for references of eight words or more. *Empty* counts clips with no text; the sets have no clips without speech, so it says nothing about how a model treats them.
 
 ## Filler removal
 
@@ -125,6 +125,8 @@ File uploads through `quraq-serve` with default settings. *Large model called* i
 
 `auto` calls the large model only when the draft looks unreliable. On mixed speech that is almost every time, so there it gives the accuracy of the large model without saving work.
 
+These runs used the 1.0.0 server. Version 1.0.1 cuts recordings longer than 28 s (Stream) or 35 s (1.7B) at pauses, which a few clips of these sets exceed (the longest is 43 s); shorter clips reach the models unchanged.
+
 ## Speed
 
 Measured on NVIDIA H200 GPUs in BF16.
@@ -133,7 +135,58 @@ Measured on NVIDIA H200 GPUs in BF16.
 |---|---:|---:|
 | Archive processing on two GPUs, `fleurs_kk` | 34 × real time | 1,180 × real time |
 | Batch size | 16 | 32 |
-| Compute per 320 ms chunk in chunked decoding, one GPU | not a streaming model | about 21 ms |
+
+Speech detection with Silero VAD takes about 11 ms for 10 s of audio on one CPU thread, about 900 × real time. The servers run it on every recording. Quraq-1.7B decodes every piece: a 5 minute recording takes about 4 s on one H200 for Quraq-1.7B (median 3.9 s, at most 6.7 s over nine recordings) and 0.6 s for Quraq-Stream-0.6B. The 1.0.0 server took 14 s in the median and 31 s on average for the same recordings, and the slowest took about two minutes. One cause is that PyTorch prepared its attention anew for every new input length; 1.0.1 switches that attention backend off at load.
+
+## Long recordings and recordings without speech
+
+The 11 test sets above have no recordings longer than 43 s and none without speech. These separate measurements cover both cases. Clips of one test set were joined at their original levels: with 0.3 s pauses for the 160 recordings, and with pauses of 0.3 to 1.5 s for the others. The 300 s set has three recordings each from `fleurs_kk`, `fleurs_ru` and `fleurs_en`.
+
+Word error rate on long recordings, lower is better. "Server" means `python -m quraq.serve_bridge`:
+
+| Model | Recording | 1.0.0 | 1.0.1 (cut at pauses) | Clip by clip (reference) |
+|---|---|---:|---:|---:|
+| Quraq-Stream-0.6B | 160 recordings, 87 s on average | 89.1% (chunked decoding, called directly on all 160) | 17.5% (server) | 16.1% |
+| Quraq-Stream-0.6B | 300 s, 9 recordings | 90.2% (server) | 15.4% (server) | not measured |
+| Quraq-1.7B | 160 recordings, 87 s on average | not measured | 9.8% (server) | 8.8% |
+| Quraq-1.7B | 300 s, 9 recordings | 78.3% (server); 79.2% (README call, whole recording) | 7.6% (server) | not measured |
+
+Cutting still costs a little: joined recordings are +1.37 pp worse for Quraq-Stream-0.6B and +1.00 pp for Quraq-1.7B than clip-by-clip decoding. Quraq-Stream-0.6B pieces are at most 12 s because, against clip by clip on the 160 recordings, pieces of 16 s cost +2.1 pp, 20 s +3.9 to +5.6 pp and 28 s +9.2 pp (a second set of recordings gave +2.2 pp at 20 s). Clips with less than 0.2 s of detected speech return empty text. The 120 s figure of the 1.7B in 1.0.0 (43.8%) comes from 12 recordings, the 300 s figure from nine.
+
+For Quraq-Stream-0.6B a single pass already loses words from about 30 s: 24.1% at 30 s and 26.8% at 44 s, against 17.6% and 14.1% clip by clip. Quraq-1.7B outputs stopped early on long Kazakh recordings because of the limit of 512 new tokens.
+
+Through the 1.0.0 server, joined recordings of 46 s and longer gave these WERs against the same clips decoded one by one:
+
+| Recording | Quraq-Stream-0.6B | Quraq-1.7B |
+|---|---:|---:|
+| 46 s | 88.9% against 15.6% | +4.8 pp |
+| 60 s | 89.0% against 14.7% | +8.4 pp |
+| 120 s | 88.4% against 15.3% | +44 pp |
+
+In the usage example of 1.0.0, Quraq-Stream-0.6B gave 41.8% WER on stereo files at 16 kHz, against 13.9% for the same files in mono.
+
+Clips without speech: 300 clips of 2 to 20 s with white, pink and brown noise, mains hum, ring tones, silence with clicks, and background taken from real recordings.
+
+| | Text written (1.0.0) | Text written (1.0.1 server) |
+|---|---:|---:|
+| Quraq-1.7B | 300 of 300 | 7 of 300 |
+| Qwen3-ASR-1.7B (base model) | 7 of 300 | not measured |
+| Quraq-Stream-0.6B | words in 235 of 300 (some output for all 300) | words in 5 of 300 |
+
+The speech check needs 0.2 s of detected speech. It emptied 2 of the 5,873 test clips, both short phrases, one from `sova_ru` and one from `open_calls_ru`. On 400 clips without speech (the 300 above and 100 more, including music and environmental sounds) text was still written for 8 clips by Quraq-1.7B and 5 by Quraq-Stream-0.6B. Clips of up to 28 s (Stream) or 35 s (1.7B) reach the models unchanged.
+
+Through the 1.0.1 server the suites give:
+
+| Test set | Quraq-1.7B | Quraq-Stream-0.6B |
+|---|---:|---:|
+| `fleurs_kk` | 11.41% (11.40) | 17.10% (17.21) |
+| `fleurs_ru` | 7.08% (7.1) | 12.24% (12.28) |
+| `open_calls_ru` | 30.84% (30.66) | 35.74% (36.01) |
+| `sova_ru` | 18.21% (18.08) | 21.08% (21.25) |
+
+The published 1.0.0 value is in brackets. Differences of up to 0.4 pp come from rounding, batching and the attention backend, and stay within the confidence intervals.
+
+A few test clips are longer than 28 s. On the 24 in `fleurs_kk` (up to 43 s), the 1.0.1 server is slightly worse than the 1.0.0 server: 18.26% against 17.05% for Quraq-Stream-0.6B, and 12.21% against 11.49% for Quraq-1.7B, which cuts only the 8 clips above 35 s. With 24 clips these differences are rough.
 
 ## Test sets
 
@@ -157,10 +210,14 @@ Measured on NVIDIA H200 GPUs in BF16.
 
 ### Overlap between training and test data
 
-- None of the test sentences appears word for word in the final training corpus (965,463 utterances).
-- `farabi_kk` and the training part of the same dataset share no recordings: 334 test recordings, 334 training recordings, none in common.
+- Test texts do not match training texts word for word, with one exception: a three-word phrase in `open_calls_ru`. Near-copies of short texts cannot be ruled out: 30% of the `sova_ru` clips and 36% of the `open_calls_ru` clips have fewer than five words.
+- KSC2 test clips are in the training data: 3,017 of 6,703 clips that [`meetkai/kazakh-asr-eval`](https://huggingface.co/datasets/meetkai/kazakh-asr-eval) samples from the KSC2 test set match training rows by text and duration (see [TRAINING.md](TRAINING.md#ksc2-test-clips-are-in-the-training-data)). We publish no KSC2 test result. Do not evaluate Quraq 1.0 on the KSC2 test set or on the KSC2 parts of that dataset.
+- `farabi_kk`: no recording is in both the test and the training part. The speakers are not separated. The dataset has no speaker field, but judging by the speaker number in the file name, 31 of the 333 test speakers also occur in training (303 training clips, 0.8 h), which affects 41 of the 500 test clips. Quraq-1.7B has a WER of 12.5% on those 41 clips and 12.4% on the other 459.
+- `sova_ru`: the [dataset card](https://huggingface.co/datasets/bond005/sova_rudevices) says that "audio recordings of the same speakers can be in different splits at the same time", so test speakers may also be in training. Two test clips are identical to training clips.
+- `open_calls_ru`: `Joarnixon/open-stt-calls` was not a training source, but 8 of the 500 clips are the same recordings as clips in the SOVA training part (the ends differ by 10 to 30 ms). We do not know whether the call recordings are part of SOVA or the calls set re-uses SOVA audio. The tables above include these clips. Without them, and without the two `sova_ru` clips above, the WER of Quraq-1.7B changes by less than 0.1 pp.
+- `InflexionLab/Aralas` was never used for training. Clips from Aralas speakers that also occur in its train or dev part were removed from the test.
 - Earlier training stages used other subsets. There, two of the 500 `farabi_kk` sentences and some very short phrases from `sova_ru` and `open_calls_ru` also occur as text in other recordings.
-- `InflexionLab/Aralas` and `Joarnixon/open-stt-calls` were never used for training. Clips from Aralas speakers that also occur in its train or dev part were removed from the test.
+- The `tel8k` sets are made with the same augmentation code as the training clips (`src/quraq/data/augment.py`). They show robustness to a simulated phone line like the one used in training, not to an unseen channel. `open_calls_ru` is the only set with real calls.
 - Training stages and the weights for averaging were compared on these same test sets, so the results may be slightly optimistic.
 
 ## Run it yourself
@@ -183,3 +240,4 @@ uv run python scripts/bootstrap_wer.py results/fleurs_kk/predictions.jsonl
 - The 8 kHz copies are made with `prepare-telephony-eval --degrade-manifest`.
 - `farabi_kk` has no builder. Its 500 clip IDs are in [`configs/eval_farabi_kk_ids.txt`](../configs/eval_farabi_kk_ids.txt); access to the dataset is by request.
 - The list of sets is in [`configs/eval_suite.yaml`](../configs/eval_suite.yaml).
+- `quraq benchmark` does not cut recordings or check for speech. Use clips of at most 28 s with it; longer recordings get the errors described above.

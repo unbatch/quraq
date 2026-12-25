@@ -18,13 +18,13 @@ flowchart LR
 - The base model does not support Kazakh. Fine-tuning adds Kazakh and speech that mixes Kazakh, Russian and English.
 - The loss gives more weight to words next to a language switch (2×) and to words that mix two languages, such as `Kubernetes-те` (3×).
 - The model accepts a text prompt, so rare names and terms can be passed as context.
-- Decoding is greedy and autoregressive. It can repeat itself on noise; see the error analysis in [BENCHMARKS.md](BENCHMARKS.md).
+- Decoding is greedy and autoregressive. On audio without speech it writes stock phrases such as `Продолжение следует...`, and on a long recording decoded in one pass it loses text. The model server therefore checks every recording for speech first and cuts long ones at pauses; see [Speech detection and long recordings](#speech-detection-and-long-recordings).
 
 ## Quraq-Stream-0.6B
 
 - Base model: the FastConformer encoder of [`nvidia/parakeet-tdt-0.6b-v3`](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), with a new CTC head.
 - Vocabulary: 1,024 SentencePiece tokens for Kazakh, Russian and English, including `ә, ғ, қ, ң, ө, ұ, ү, һ, і`.
-- Chunked decoding (`transcribe_streaming_chunked`): 320 ms chunks with 2.0 s of left context and 160 ms of right context. The model server uses it for clips longer than 45 s.
+- One decoding pass per clip. The encoder was trained offline, on whole clips of at most 28 s. Decoding in 320 ms chunks with 160 ms of look-ahead gave about 89% WER and was removed in 1.0.1.
 - A CTC model cannot fall into a repetition loop, and it gives word timestamps and confidences.
 - It exports to ONNX (`quraq export onnx-stream`). The exporter compares ONNX Runtime with PyTorch at two input lengths before it writes the files.
 
@@ -43,9 +43,20 @@ flowchart LR
 
 - `stream`: fast model only.
 - `flagship`: 1.7B model only.
-- `auto` (default): start with the fast model. For an uploaded file, call the 1.7B model when the draft has confidence below 0.92 or none at all (clips longer than 45 s), mixes scripts, or repeats itself. On the WebSocket, every finished phrase goes to the 1.7B model; `--no-always-refine-final` applies the upload rule there too. If the 1.7B model fails temporarily, the draft is returned.
+- `auto` (default): start with the fast model. For an uploaded file, call the 1.7B model when the draft has confidence below 0.92, mixes scripts, or repeats itself. A draft with no text is not escalated. On the WebSocket, every finished phrase goes to the 1.7B model; `--no-always-refine-final` applies the upload rule there too. If the 1.7B model fails temporarily, the draft is returned.
 
-On the WebSocket the client sends binary audio and two JSON messages, `{"type": "config", ...}` and `{"type": "flush"}`. The server sends `partial`, `final`, `flushed` and `error` events. Voice activity detection closes a phrase after a pause. Until then the fast model decodes the whole current phrase again for each `partial`.
+On the WebSocket the client sends binary audio and two JSON messages, `{"type": "config", ...}` and `{"type": "flush"}`. The server sends `partial`, `final`, `flushed` and `error` events. Send the audio in real time: the gateway drops phrases and reports `final utterance queue saturated` when a client pushes a file faster than it plays. The gateway closes a phrase after 640 ms below an energy threshold or after 25 s. The threshold is `--vad-energy-threshold` (default 0.015 RMS, about −36.5 dBFS). Speech quieter than that is dropped without a message. Loud noise passes this check, but the model server then usually finds no speech in it. Lower the threshold for quiet sources. Until a phrase is closed, the fast model decodes the whole current phrase again for each `partial`.
+
+## Speech detection and long recordings
+
+Both models were trained on clips of at most 28 s. Before a model sees a recording, `python -m quraq.serve_bridge` runs [Silero VAD](https://github.com/snakers4/silero-vad) (MIT licence, installed with the `serve` and `stream` extras) over it:
+
+- No speech: the transcript is empty and no model is called. In `auto` mode an empty draft is not escalated either.
+- Speech, at most 28 s (Quraq-Stream-0.6B) or 35 s (Quraq-1.7B): the recording goes to the model as it is.
+- Longer: it is cut at pauses into pieces: at most 12 s for Quraq-Stream-0.6B, at most 25 s for Quraq-1.7B. Each piece is decoded on its own and the texts are joined. The confidence of the Stream model is the mean over the pieces, weighted by their length in tokens, so the gateway can rate it. Long gaps with silence, noise, music or tones are dropped, and pieces without speech are not decoded.
+- The detector runs on a copy whose level is raised (the 95th-percentile frame level to −26 dBFS, at most +30 dB), so quiet speech is found; the models get the original audio.
+
+Version 1.0.0 decoded long recordings in one pass with Quraq-1.7B and, above 45 s, with 320 ms chunks with Quraq-Stream-0.6B. See the [changelog](../CHANGELOG.md).
 
 ## Text output
 

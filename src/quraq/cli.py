@@ -2456,7 +2456,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_pkg.add_argument("--train-datasets", nargs="+", required=True)
     p_pkg.add_argument("--eval-only-datasets", nargs="*", default=[])
     p_pkg.add_argument("--training-hours", type=float, default=None)
-    p_pkg.add_argument("--version", default="1.0.0")
+    p_pkg.add_argument("--version", default="1.0.1")
     p_pkg.add_argument(
         "--copy-weights",
         action="store_true",

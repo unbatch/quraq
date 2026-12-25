@@ -336,8 +336,8 @@ DATASET_REGISTRY: dict[str, DatasetLicenseInfo] = {
         commercial_allowed=True,
         aliases=("kazakh-stt",),
         notes=(
-            "554 h mobile-phone Kazakh speech corpus under OSI-approved permissive AFL-3.0 "
-            "(gated=auto). Commercial-clean mobile/telephony-domain KK training corpus."
+            "554 h mobile-phone Kazakh speech corpus (98.8 h used for Quraq 1.0), AFL-3.0 on "
+            "Hugging Face (gated=auto); the same corpus is CC BY-SA 3.0 on OpenSLR (SLR140)."
         ),
     ),
     "fsicoli/common_voice_17_0": DatasetLicenseInfo(
@@ -400,8 +400,9 @@ DATASET_REGISTRY: dict[str, DatasetLicenseInfo] = {
         requires_legal_signoff=True,
         legal_blockers=("share_alike_copyleft_cc_by_sa_3_0_us",),
         notes=(
-            "554 h regional/mobile KK speech (KSD). Blocked in commercial_closed/commercial_clean; "
-            "allowed only in open_sa with explicit allow_share_alike=True."
+            "554 h regional/mobile KK speech (KSD; 98.8 h used for Quraq 1.0). Blocked in "
+            "commercial_closed/commercial_clean; allowed only in open_sa with explicit "
+            "allow_share_alike=True."
         ),
     ),
     "SberDevices/Golos": DatasetLicenseInfo(

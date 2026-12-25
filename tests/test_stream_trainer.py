@@ -1319,7 +1319,7 @@ class TestQuraqStreamConfigAndRuntime:
             _flatten_nested(logits_after.tolist())
         )
 
-    def test_transcribe_batch_and_streaming_chunked_stats(self) -> None:
+    def test_transcribe_batch_decodes_constant_head(self) -> None:
         mini_torch = _make_mini_torch()
         tok = _CharMockTokenizer()
         cfg = QuraqStreamConfig(
@@ -1345,26 +1345,39 @@ class TestQuraqStreamConfigAndRuntime:
         runtime.ctc_head.bias.data = [-10.0] * cfg.num_ctc_classes
         runtime.ctc_head.bias.data[q_id] = 10.0
 
-        # 1.28 s waveform -> 4 chunks of 0.32 s.
+        # 1.28 s waveform.
         wav = [0.1 * math.sin(i * 0.01) for i in range(int(1.28 * 16000))]
         batch_out = runtime.transcribe_batch([wav], sample_rate=16000)
         assert batch_out == ["қ"]
 
-        transcript, stats = runtime.transcribe_streaming_chunked(
-            wav, chunk_s=0.32, left_context_s=0.64, right_context_s=0.16
+    def test_transcribe_batch_accepts_stereo_and_other_sample_rates(self) -> None:
+        mini_torch = _make_mini_torch()
+        tok = _CharMockTokenizer()
+        cfg = QuraqStreamConfig(
+            vocab_size=tok.vocab_size,
+            blank_id=tok.vocab_size,
+            encoder_dim=8,
+            sample_rate_hz=16000,
         )
-        assert transcript == "қ"
-        assert stats["num_chunks"] == pytest.approx(4.0)
-        assert stats["audio_duration_s"] == pytest.approx(1.28)
-        assert stats["mean_chunk_ms"] >= 0.0
-        assert stats["p95_chunk_ms"] >= stats["mean_chunk_ms"] * 0.5
-        assert stats["rtfx"] > 0.0
+        runtime = QuraqStreamModelRuntime(
+            config=cfg,
+            encoder=_TinyConformerEncoder(d_model=8, num_blocks=1),
+            feature_extractor=_TinyFeatureExtractor(d_model=8, stride_samples=1280),
+            tokenizer=tok,
+            torch_mod=mini_torch,
+        )
+        q_id = tok.encode("қ")[0]
+        runtime.ctc_head.weight.data = [[0.0] * 8 for _ in range(cfg.num_ctc_classes)]
+        runtime.ctc_head.bias.data = [-10.0] * cfg.num_ctc_classes
+        runtime.ctc_head.bias.data[q_id] = 10.0
 
-        # Empty waveform returns empty transcript and zeroed stats.
-        empty_text, empty_stats = runtime.transcribe_streaming_chunked([])
-        assert empty_text == ""
-        assert empty_stats["num_chunks"] == 0.0
-        assert empty_stats["rtfx"] == 0.0
+        import numpy as np
+
+        for rate in (16000, 44100, 48000):
+            mono = (0.1 * np.sin(np.arange(rate) * 0.01)).astype(np.float32)
+            stereo = np.stack([mono, mono], axis=1)
+            assert runtime.transcribe_batch([stereo], sample_rate=rate) == ["қ"]
+            assert runtime.transcribe_batch([mono], sample_rate=rate) == ["қ"]
 
     def test_spec_augment_masks_copy_without_mutating_input(self) -> None:
         feats = _MiniTensor([[[1.0 for _ in range(16)] for _ in range(25)]])
@@ -1975,75 +1988,8 @@ class _SubsamplingEncoder(_MiniModule):
         return self.proj(_MiniTensor(sub, dtype=input_features.dtype, device=input_features.device))
 
 
-class _FrameIndexFeatureExtractor:
-    """Encodes the sample index of each 80 ms frame directly into feature slot 0."""
-
-    def __init__(self, d_model: int = 8, samples_per_frame: int = 1280) -> None:
-        self.d_model = d_model
-        self.samples_per_frame = samples_per_frame
-
-    def __call__(
-        self,
-        waveforms: Sequence[Any],
-        sampling_rate: int = 16000,
-        padding: bool = True,
-        return_attention_mask: bool = True,
-        return_tensors: str = "pt",
-    ) -> dict[str, Any]:
-        del sampling_rate, padding, return_tensors
-        seqs: list[list[list[float]]] = []
-        masks: list[list[int]] = []
-        for wav in waveforms:
-            n_frames = max(1, int(round(len(wav) / float(self.samples_per_frame))))
-            frames: list[list[float]] = []
-            for f in range(n_frames):
-                sample_val = float(wav[min(len(wav) - 1, f * self.samples_per_frame)])
-                frames.append([sample_val] + [0.0] * (self.d_model - 1))
-            seqs.append(frames)
-            masks.append([1] * n_frames)
-        out: dict[str, Any] = {"input_features": _MiniTensor(seqs, dtype="float32")}
-        if return_attention_mask:
-            out["attention_mask"] = _MiniTensor(masks, dtype="long")
-        return out
-
-
-class _DirectTokenEncoder(_MiniModule):
-    """Maps feature[0] (an encoded token ID) straight to one-hot logits via identity head."""
-
-    def __init__(self, num_classes: int) -> None:
-        super().__init__()
-        self.config = types.SimpleNamespace(hidden_size=num_classes)
-        self.num_classes = num_classes
-        self.dummy_param = _MiniParameter([1.0])
-
-    def forward(
-        self,
-        input_features: _MiniTensor,
-        attention_mask: _MiniTensor | None = None,
-        output_attention_mask: bool = True,
-    ) -> Any:
-        out: list[list[list[float]]] = []
-        for seq in input_features.data:
-            frames: list[list[float]] = []
-            for vec in seq:
-                tid = int(round(vec[0]))
-                row = [-5.0] * self.num_classes
-                row[max(0, min(self.num_classes - 1, tid))] = 10.0
-                frames.append(row)
-            out.append(frames)
-        hidden = _MiniTensor(out, dtype="float32")
-        if output_attention_mask:
-            return types.SimpleNamespace(last_hidden_state=hidden, attention_mask=attention_mask)
-        return hidden
-
-
-class _IdentityHead(_MiniModule):
-    def forward(self, x: _MiniTensor) -> _MiniTensor:
-        return x
-
-
 class TestStreamTrainerRegressions:
-    def test_critical_1_stream_ctc_collator_is_picklable_for_spawn_workers(
+    def test_stream_ctc_collator_is_picklable_for_spawn_workers(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         tok = _CharMockTokenizer()
@@ -2079,7 +2025,7 @@ class TestStreamTrainerRegressions:
         assert restored_after._sp_processor is None
         assert restored_after._encode_text("әлем") == tok.encode("әлем")
 
-    def test_critical_2_runtime_and_trainer_reject_vocab_and_blank_mismatch(
+    def test_runtime_and_trainer_reject_vocab_and_blank_mismatch(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         mini_torch = _make_mini_torch()
@@ -2164,7 +2110,7 @@ class TestStreamTrainerRegressions:
         with pytest.raises(ValueError, match="does not match config.vocab_size=1024"):
             train_quraq_stream(cfg)
 
-    def test_high_1_and_low_3_ddp_world_size_2_frozen_encoder_zero_grad_and_nonfinite_skip(
+    def test_ddp_world_size_2_frozen_encoder_zero_grad_and_nonfinite_skip(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         mini_torch = _make_mini_torch()
@@ -2459,7 +2405,7 @@ class TestStreamTrainerRegressions:
         assert res_skip["global_steps"] == 0
         assert step_counter["calls"] == 0
 
-    def test_high_2_resume_from_enforces_sanctions_gate_and_supports_spm_fallback(
+    def test_resume_from_enforces_sanctions_gate_and_supports_spm_fallback(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # 1. Checkpoint trained from sanctioned GigaAM MUST be blocked even if config
@@ -2668,53 +2614,7 @@ class TestStreamTrainerRegressions:
         # Must log the checkpoint's true base_model_repo, not the stale config default!
         assert rows[-1]["base_model_repo"] == "nvidia/parakeet-tdt-0.6b-v3"
 
-    def test_high_3_streaming_chunked_multi_token_zero_boundary_duplication(self) -> None:
-        mini_torch = _make_mini_torch()
-        tok = _CharMockTokenizer()
-        blank = tok.vocab_size
-        target_text = "Сәлем, әлем!"
-        # Build non-constant 24-frame sequence (1.92 s @ 12.5 Hz = 6 chunks of 0.32 s),
-        # with blanks separating tokens so any frame duplication would visibly duplicate letters!
-        frame_tokens: list[int] = []
-        for tid in tok.encode(target_text):
-            frame_tokens.extend([tid, blank])
-        assert len(frame_tokens) == 24
-
-        samples_per_frame = 1280  # 16000 Hz / 12.5 Hz
-        waveform: list[float] = []
-        for tid in frame_tokens:
-            waveform.extend([float(tid)] * samples_per_frame)
-
-        cfg = QuraqStreamConfig(
-            vocab_size=tok.vocab_size,
-            blank_id=blank,
-            convert_bn_to_ln=False,
-            chunk_duration_s=0.32,
-            left_context_s=0.32,
-            right_context_s=0.16,
-            sample_rate_hz=16000,
-            encoder_frame_rate_hz=12.5,
-            encoder_dim=blank + 1,
-        )
-        runtime = QuraqStreamModelRuntime(
-            config=cfg,
-            encoder=_DirectTokenEncoder(num_classes=blank + 1),
-            ctc_head=_IdentityHead(),
-            feature_extractor=_FrameIndexFeatureExtractor(
-                d_model=8, samples_per_frame=samples_per_frame
-            ),
-            tokenizer=tok,
-            torch_mod=mini_torch,
-        )
-
-        transcript, stats = runtime.transcribe_streaming_chunked(
-            waveform, chunk_s=0.32, left_context_s=0.32, right_context_s=0.16
-        )
-        assert transcript == target_text
-        assert stats["num_chunks"] == pytest.approx(6.0)
-        assert stats["rtfx"] > 0.0
-
-    def test_medium_1_ctc_loss_contiguous_device_and_subsampling_length_clamping(self) -> None:
+    def test_ctc_loss_contiguous_device_and_subsampling_length_clamping(self) -> None:
         mini_torch = _make_mini_torch()
         tok = _CharMockTokenizer()
         enc = _SubsamplingEncoder(d_model=8)
@@ -2747,7 +2647,7 @@ class TestStreamTrainerRegressions:
         assert _MiniCTCLoss.last_log_probs_contiguous is True
         assert _MiniCTCLoss.last_devices == ("cuda:0", "cuda:0", "cuda:0", "cuda:0")
 
-    def test_medium_2_nan_val_loss_does_not_poison_best_checkpoint(
+    def test_nan_val_loss_does_not_poison_best_checkpoint(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         mini_torch = _make_mini_torch()
@@ -2926,7 +2826,7 @@ class TestStreamTrainerRegressions:
         assert len(eval_rows) == 1
         assert eval_rows[0]["val_loss"] == pytest.approx(0.42)
 
-    def test_medium_3_spec_augment_attention_mask_protects_short_clips(self) -> None:
+    def test_spec_augment_attention_mask_protects_short_clips(self) -> None:
         # Batch of 2: sample 0 has valid_t=10 (padded to 100), sample 1 has valid_t=100.
         feats = _MiniTensor(
             [
@@ -2950,7 +2850,7 @@ class TestStreamTrainerRegressions:
         unmasked_valid = sum(1 for frame in aug.data[0][:10] if frame[0] == 1.0)
         assert unmasked_valid >= 6
 
-    def test_low_1_and_low_2_encoder_dtype_inference_and_non_swallowed_typeerror(self) -> None:
+    def test_encoder_dtype_inference_and_non_swallowed_typeerror(self) -> None:
         mini_torch = _make_mini_torch()
         tok = _CharMockTokenizer()
 
@@ -3000,7 +2900,7 @@ class TestStreamTrainerRegressions:
         with pytest.raises(TypeError, match="internal tensor bug"):
             rt_buggy.forward_logits(_MiniTensor([[[0.0] * 8]]))
 
-    def test_low_3_path_traversal_and_unknown_dataset_rejected_before_training(
+    def test_path_traversal_and_unknown_dataset_rejected_before_training(
         self, tmp_path: Path
     ) -> None:
         # 1. Path traversal ../escape.wav in manifest rejected before GPU/DDP init.

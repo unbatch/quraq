@@ -59,6 +59,11 @@ from quraq.eval._qwen3_lang import (
 from quraq.eval.metrics import EvalSample, EvalWord, LangTag, evaluate_samples
 from quraq.eval.runner import report_to_dict
 from quraq.orthography.clean_speech import clean_speech
+from quraq.speech_segmentation import (
+    SpeechSegmenter,
+    require_speech_detector,
+    resample_waveform,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +90,8 @@ _MAX_WAV_SAMPLE_RATE_HZ: int = 384_000
 _MAX_RESAMPLE_POLY_FACTOR: int = 512
 _STREAM_MIN_SAMPLES: int = 640
 _STREAM_SILENCE_PEAK: float = 1e-6
-_STREAM_CHUNK_THRESHOLD_S: float = 45.0
+_STREAM_PIECE_BATCH: int = 8
+_QWEN_PIECE_BATCH: int = 8
 MAX_DECODED_DURATION_S: float = 600.0
 
 VALID_BACKENDS: frozenset[str] = frozenset({"stream", "qwen3_asr"})
@@ -700,7 +706,13 @@ def decode_wav_pcm16_stdlib(
         mono = [sum(pcm[idx : idx + nchannels]) * inv_ch for idx in range(0, len(pcm), nchannels)]
 
     if framerate != sr_out:
-        mono = _resample_linear_list(mono, framerate, sr_out)
+        try:
+            importlib.import_module("scipy.signal")
+        except ImportError:
+            # Only without scipy, which the ``serve`` and ``stream`` extras install.
+            mono = _resample_linear_list(mono, framerate, sr_out)
+        else:
+            mono = [float(x) for x in resample_waveform(mono, framerate, sr_out).tolist()]
 
     peak = max((abs(x) for x in mono), default=0.0)
     if peak > 1.0:
@@ -773,21 +785,16 @@ def decode_audio_bytes(
                     wav = np_mod.nan_to_num(wav, nan=0.0, posinf=0.0, neginf=0.0)
 
                 if native_sr != sr_out:
-                    resampled: Any = None
-                    with contextlib.suppress(ImportError):
-                        scipy_signal = importlib.import_module("scipy.signal")
-                        gcd = math.gcd(native_sr, sr_out)
-                        up = sr_out // gcd
-                        down = native_sr // gcd
-                        if up <= _MAX_RESAMPLE_POLY_FACTOR and down <= _MAX_RESAMPLE_POLY_FACTOR:
-                            resampled = scipy_signal.resample_poly(wav, up, down)
-                        else:
-                            fft_resample = getattr(scipy_signal, "resample", None)
-                            if callable(fft_resample):
-                                target_len = max(1, round(len(wav) * sr_out / native_sr))
-                                resampled = fft_resample(wav, target_len)
-                    if resampled is None:
-                        resampled = _resample_linear_list(wav.tolist(), native_sr, sr_out)
+                    # Without scipy the import fails and the stdlib decoder below takes over.
+                    scipy_signal = importlib.import_module("scipy.signal")
+                    gcd = math.gcd(native_sr, sr_out)
+                    up = sr_out // gcd
+                    down = native_sr // gcd
+                    if up <= _MAX_RESAMPLE_POLY_FACTOR and down <= _MAX_RESAMPLE_POLY_FACTOR:
+                        resampled = scipy_signal.resample_poly(wav, up, down)
+                    else:
+                        target_len = max(1, round(len(wav) * sr_out / native_sr))
+                        resampled = scipy_signal.resample(wav, target_len)
                     wav = np_mod.asarray(resampled, dtype=np_mod.float32)
                     if not bool(np_mod.all(np_mod.isfinite(wav))):
                         wav = np_mod.nan_to_num(wav, nan=0.0, posinf=0.0, neginf=0.0)
@@ -817,7 +824,7 @@ def _collapse_ctc_with_confidence(
     frame_probs: Sequence[float],
     blank_id: int,
     decode_fn: Callable[[list[int]], str],
-) -> tuple[str, float | None]:
+) -> tuple[str, float | None, int]:
     token_ids: list[int] = []
     token_confs: list[float] = []
     prev_id = blank_id
@@ -846,14 +853,14 @@ def _collapse_ctc_with_confidence(
     _flush_span()
 
     if not token_ids:
-        return "", None
+        return "", None, 0
 
     text = str(decode_fn(token_ids)).strip()
     if not all_finite or not token_confs:
-        return text, None
+        return text, None, len(token_ids)
 
     mean_conf = sum(token_confs) / float(len(token_confs))
-    return text, _sanitize_confidence(mean_conf)
+    return text, _sanitize_confidence(mean_conf), len(token_ids)
 
 
 def _extract_lengths_list(lengths: Any, batch_size: int, max_time: int) -> list[int]:
@@ -927,6 +934,22 @@ def ctc_greedy_decode_with_confidence(
 ) -> list[tuple[str, float | None]]:
     """Greedy CTC decode with genuine mean emitted-token softmax confidence.
 
+    See ``_ctc_greedy_decode_counted`` for the algorithm; this wrapper drops the token counts.
+    """
+    return [
+        (text, conf)
+        for text, conf, _count in _ctc_greedy_decode_counted(logits, lengths, blank_id, decode_fn)
+    ]
+
+
+def _ctc_greedy_decode_counted(
+    logits: Any,
+    lengths: Any,
+    blank_id: int,
+    decode_fn: Callable[[list[int]], str],
+) -> list[tuple[str, float | None, int]]:
+    """Greedy CTC decode returning ``(text, confidence, emitted_token_count)`` per row.
+
     Supports both PyTorch tensors (vectorized FP32 ``torch.softmax``) and pure
     Python / NumPy nested sequences of shape ``(B, T, V)`` or ``(T, V)``.
     Each emitted collapsed token's confidence is the mean frame posterior across
@@ -961,7 +984,7 @@ def ctc_greedy_decode_with_confidence(
 
         ids_rows = pred_ids.cpu().tolist()
         prob_rows = max_probs.cpu().tolist()
-        results: list[tuple[str, float | None]] = []
+        results: list[tuple[str, float | None, int]] = []
         for row_ids, row_probs, valid_t in zip(ids_rows, prob_rows, valid_lens, strict=True):
             results.append(
                 _collapse_ctc_with_confidence(
@@ -1088,6 +1111,32 @@ def _is_silent_or_non_finite_waveform(
     return peak < peak_threshold
 
 
+def _join_piece_results(
+    items: Sequence[tuple[str, float | None, int]],
+) -> tuple[str, float | None]:
+    """Join per-piece ``(text, confidence, weight)`` into one text and token-weighted confidence."""
+    if len(items) == 1:
+        return items[0][0], items[0][1]
+    text = " ".join(piece_text for piece_text, _conf, _weight in items if piece_text)
+    weighted = [(conf, max(1, weight)) for _text, conf, weight in items if conf is not None]
+    if not weighted:
+        return text, None
+    total = sum(weight for _conf, weight in weighted)
+    return text, _sanitize_confidence(sum(conf * weight for conf, weight in weighted) / total)
+
+
+def _disable_cudnn_attention(torch_mod: Any) -> None:
+    """Turn off cuDNN attention: it builds a new plan for every new key/value length.
+
+    Measured: 12x faster calls on audio of varying length (Stream), and no slow first calls (1.7B).
+    The switch is global: it applies to every model in the process.
+    """
+    backends_cuda = getattr(getattr(torch_mod, "backends", None), "cuda", None)
+    disable = getattr(backends_cuda, "enable_cudnn_sdp", None)
+    if callable(disable):
+        disable(False)
+
+
 class StreamInferenceAdapter:
     """Lazy-loading ``Quraq-Stream-0.6B`` CTC adapter with genuine mean token confidence."""
 
@@ -1097,11 +1146,13 @@ class StreamInferenceAdapter:
         *,
         device: str = "cuda:0",
         runtime: Any | None = None,
+        segmenter: SpeechSegmenter | None = None,
     ) -> None:
         self._model_id = _validate_model_name(model_id, field_name="model_id")
         self._device = _validate_model_name(device, field_name="device")
         self._runtime: Any = runtime
         self._torch: Any = None
+        self._segmenter = segmenter
 
     @property
     def backend_name(self) -> str:
@@ -1111,12 +1162,19 @@ class StreamInferenceAdapter:
     def model_name(self) -> str:
         return self._model_id
 
+    def _get_segmenter(self) -> SpeechSegmenter:
+        if self._segmenter is None:
+            self._segmenter = SpeechSegmenter.for_stream()
+        return self._segmenter
+
     def load(self) -> None:
-        """Lazily load ``QuraqStreamModelRuntime`` onto the configured device."""
+        """Lazily load the speech detector and ``QuraqStreamModelRuntime`` onto the device."""
+        self._get_segmenter().load()
         if self._runtime is not None:
             return
         torch_mod = importlib.import_module("torch")
         stream_mod = importlib.import_module("quraq.training.stream_trainer")
+        _disable_cudnn_attention(torch_mod)
         is_cuda = self._device.startswith("cuda")
         if is_cuda:
             cuda = getattr(torch_mod, "cuda", None)
@@ -1147,31 +1205,38 @@ class StreamInferenceAdapter:
         target_sr = int(getattr(getattr(runtime, "config", None), "sample_rate_hz", sr))
         prepared = waveform
         if sr != target_sr:
-            raw_list = prepared.tolist() if hasattr(prepared, "tolist") else list(prepared)
-            resampled = _resample_linear_list(raw_list, sr, target_sr)
-            try:
-                np_mod = importlib.import_module("numpy")
-                prepared = np_mod.asarray(resampled, dtype=np_mod.float32)
-            except ImportError:
-                prepared = resampled
+            prepared = resample_waveform(prepared, sr, target_sr)
             sr = target_sr
 
         if _is_silent_or_non_finite_waveform(prepared):
             return InferenceResult(text="", language=norm_lang, confidence=None, words=())
 
+        split = self._get_segmenter().split(prepared, sr)
+        if not split.has_speech:
+            return InferenceResult(text="", language=norm_lang, confidence=None, words=())
         n_samples = len(prepared)
-        if n_samples < _STREAM_MIN_SAMPLES:
-            tolist_fn = getattr(prepared, "tolist", None)
-            raw_vals = [float(x) for x in (tolist_fn() if callable(tolist_fn) else prepared)]
-            pad_len = _STREAM_MIN_SAMPLES - n_samples
-            padded_vals = [*raw_vals, *([0.0] * pad_len)]
-            try:
-                np_mod = importlib.import_module("numpy")
-                prepared = np_mod.asarray(padded_vals, dtype=np_mod.float32)
-            except ImportError:
-                prepared = padded_vals
-            n_samples = _STREAM_MIN_SAMPLES
+        pieces = [prepared if (a, b) == (0, n_samples) else prepared[a:b] for a, b in split.pieces]
 
+        decoded = self._decode_in_eval_mode(pieces, sr)
+
+        text, confidence = _join_piece_results(decoded) if decoded else ("", None)
+        return InferenceResult(
+            text=text,
+            language=norm_lang,
+            confidence=confidence,
+            words=(),
+        )
+
+    def warm_up(self) -> None:
+        """Load everything and decode one tone through the model (skipping the speech gate)."""
+        self.load()
+        sr = int(getattr(getattr(self._runtime, "config", None), "sample_rate_hz", 16_000))
+        self._decode_in_eval_mode([_build_warmup_waveform(sr, duration_s=1.0, amplitude=0.2)], sr)
+
+    def _decode_in_eval_mode(
+        self, pieces: Sequence[Any], sr: int
+    ) -> list[tuple[str, float | None, int]]:
+        runtime = self._runtime
         module = getattr(runtime, "module", None)
         was_training = bool(getattr(module, "training", False))
         if module is not None and hasattr(module, "eval"):
@@ -1183,45 +1248,40 @@ class StreamInferenceAdapter:
         elif hasattr(runtime, "_torch") and hasattr(runtime._torch, "inference_mode"):
             ctx = runtime._torch.inference_mode()
 
-        chunked_fn = getattr(runtime, "transcribe_streaming_chunked", None)
-        use_chunked = n_samples > round(_STREAM_CHUNK_THRESHOLD_S * sr) and callable(chunked_fn)
-
         try:
             with ctx:
-                if use_chunked:
-                    chunked_text, _stats = chunked_fn(prepared)
-                    return InferenceResult(
-                        text=str(chunked_text or "").strip(),
-                        language=norm_lang,
-                        confidence=None,
-                        words=(),
-                    )
-                extract_fn = getattr(runtime, "_extract_features_pt", None)
-                if callable(extract_fn):
-                    input_features, attn_mask = extract_fn([prepared], sample_rate=sr)
-                else:
-                    input_features, attn_mask = prepared, None
-                logits, output_lengths = runtime.forward_logits(
-                    input_features,
-                    attention_mask=attn_mask,
-                )
-                decoded = ctc_greedy_decode_with_confidence(
+                return self._decode_pieces(runtime, pieces, sr)
+        finally:
+            if module is not None and hasattr(module, "train"):
+                module.train(was_training)
+
+    @staticmethod
+    def _decode_pieces(
+        runtime: Any, pieces: Sequence[Any], sr: int
+    ) -> list[tuple[str, float | None, int]]:
+        """Decode pieces with the normal single-pass path, in batches where the runtime allows."""
+        extract_fn = getattr(runtime, "_extract_features_pt", None)
+        batch = _STREAM_PIECE_BATCH if callable(extract_fn) else 1
+        decoded: list[tuple[str, float | None, int]] = []
+        for start in range(0, len(pieces), batch):
+            group = list(pieces[start : start + batch])
+            if callable(extract_fn):
+                input_features, attn_mask = extract_fn(group, sample_rate=sr)
+            else:
+                input_features, attn_mask = group[0], None
+            logits, output_lengths = runtime.forward_logits(
+                input_features,
+                attention_mask=attn_mask,
+            )
+            decoded.extend(
+                _ctc_greedy_decode_counted(
                     logits,
                     output_lengths,
                     int(runtime.config.blank_id),
                     runtime.decode_ids,
                 )
-        finally:
-            if module is not None and hasattr(module, "train"):
-                module.train(was_training)
-
-        text, confidence = decoded[0] if decoded else ("", None)
-        return InferenceResult(
-            text=text,
-            language=norm_lang,
-            confidence=confidence,
-            words=(),
-        )
+            )
+        return decoded
 
 
 class Qwen3ASRInferenceAdapter:
@@ -1236,6 +1296,7 @@ class Qwen3ASRInferenceAdapter:
         default_language: str | None = None,
         default_context: str = "",
         model: Any | None = None,
+        segmenter: SpeechSegmenter | None = None,
     ) -> None:
         self._model_id = _validate_model_name(model_id, field_name="model_id")
         self._device = _validate_model_name(device, field_name="device")
@@ -1243,6 +1304,7 @@ class Qwen3ASRInferenceAdapter:
         self._default_language = _normalize_qwen3_asr_language(default_language)
         self._default_context = default_context
         self._model: Any = model
+        self._segmenter = segmenter
         self._torch: Any = None
         self._supported_languages: frozenset[str] | None = None
         self._languages_registered: bool = False
@@ -1268,12 +1330,19 @@ class Qwen3ASRInferenceAdapter:
             _register_qwen3_asr_supported_languages(["Kazakh"])
         self._languages_registered = True
 
+    def _get_segmenter(self) -> SpeechSegmenter:
+        if self._segmenter is None:
+            self._segmenter = SpeechSegmenter.for_flagship()
+        return self._segmenter
+
     def load(self) -> None:
-        """Lazily load ``Qwen3ASRModel`` onto the configured device."""
+        """Lazily load the speech detector and ``Qwen3ASRModel`` onto the configured device."""
+        self._get_segmenter().load()
         if self._model is not None:
             self._sync_supported_languages()
             return
         torch_mod = importlib.import_module("torch")
+        _disable_cudnn_attention(torch_mod)
         qwen_asr = importlib.import_module("qwen_asr")
         model_cls = qwen_asr.Qwen3ASRModel
 
@@ -1285,7 +1354,7 @@ class Qwen3ASRInferenceAdapter:
         dtype = torch_mod.bfloat16 if is_cuda else torch_mod.float32
 
         common_kwargs: dict[str, Any] = {
-            "max_inference_batch_size": 1,
+            "max_inference_batch_size": _QWEN_PIECE_BATCH,
             "max_new_tokens": self._max_new_tokens,
         }
         if is_cuda:
@@ -1299,6 +1368,21 @@ class Qwen3ASRInferenceAdapter:
         self._torch = torch_mod
         self._model = model
         self._sync_supported_languages(ensure_kazakh=True)
+
+    def warm_up(self) -> None:
+        """Load everything and decode one tone through the model (skipping the speech gate)."""
+        self.load()
+        ctx: Any = (
+            self._torch.inference_mode()
+            if self._torch is not None and hasattr(self._torch, "inference_mode")
+            else contextlib.nullcontext()
+        )
+        with ctx:
+            self._model.transcribe(
+                audio=[(_build_warmup_waveform(16_000, duration_s=1.0, amplitude=0.2), 16_000)],
+                context=self._default_context,
+                language=None,
+            )
 
     def transcribe(
         self,
@@ -1328,6 +1412,14 @@ class Qwen3ASRInferenceAdapter:
         if _is_silent_or_non_finite_waveform(waveform):
             return InferenceResult(text="", language=eff_lang, confidence=None, words=())
 
+        split = self._get_segmenter().split(waveform, sr)
+        if not split.has_speech:
+            return InferenceResult(text="", language=eff_lang, confidence=None, words=())
+        n_samples = len(waveform)
+        audio = [
+            ((waveform if (a, b) == (0, n_samples) else waveform[a:b]), sr) for a, b in split.pieces
+        ]
+
         ctx: Any = (
             self._torch.inference_mode()
             if self._torch is not None and hasattr(self._torch, "inference_mode")
@@ -1335,11 +1427,7 @@ class Qwen3ASRInferenceAdapter:
         )
         with ctx:
             try:
-                results = self._model.transcribe(
-                    audio=[(waveform, sr)],
-                    context=eff_ctx,
-                    language=eff_lang,
-                )
+                results = self._model.transcribe(audio=audio, context=eff_ctx, language=eff_lang)
             except ValueError as exc:
                 if eff_lang is not None and "unsupported language" in str(exc).lower():
                     logger.warning(
@@ -1347,22 +1435,26 @@ class Qwen3ASRInferenceAdapter:
                         self.backend_name,
                     )
                     eff_lang = None
-                    results = self._model.transcribe(
-                        audio=[(waveform, sr)],
-                        context=eff_ctx,
-                        language=None,
-                    )
+                    results = self._model.transcribe(audio=audio, context=eff_ctx, language=None)
                 else:
                     raise
 
         if not results:
             return InferenceResult(text="", language=eff_lang, confidence=None, words=())
 
-        item = results[0]
-        text = str(getattr(item, "text", "") or "").strip()
-        pred_lang_raw = getattr(item, "language", None)
-        pred_lang = str(pred_lang_raw).strip() if pred_lang_raw else eff_lang
-        confidence = _sanitize_confidence(getattr(item, "confidence", None))
+        items: list[tuple[str, float | None, int]] = []
+        langs: Counter[str] = Counter()
+        for item in results:
+            piece_text = str(getattr(item, "text", "") or "").strip()
+            weight = len(piece_text.split())
+            items.append(
+                (piece_text, _sanitize_confidence(getattr(item, "confidence", None)), weight)
+            )
+            piece_lang = getattr(item, "language", None)
+            if piece_lang and str(piece_lang).strip():
+                langs[str(piece_lang).strip()] += max(1, weight)
+        text, confidence = _join_piece_results(items)
+        pred_lang = langs.most_common(1)[0][0] if langs else eff_lang
         return InferenceResult(
             text=text,
             language=pred_lang or None,
@@ -2245,14 +2337,18 @@ class QuraqServeBridgeServer:
                     if callable(load_fn):
                         inference_executor.submit(load_fn).result()
                     if self._config.warmup:
-                        warmup_wav = _build_warmup_waveform(self._config.target_sample_rate_hz)
-                        inference_executor.submit(
-                            self._engine.transcribe,
-                            warmup_wav,
-                            self._config.target_sample_rate_hz,
-                            language=None,
-                            prompt=None,
-                        ).result()
+                        warm_up_fn = getattr(self._engine, "warm_up", None)
+                        if callable(warm_up_fn):
+                            inference_executor.submit(warm_up_fn).result()
+                        else:
+                            warmup_wav = _build_warmup_waveform(self._config.target_sample_rate_hz)
+                            inference_executor.submit(
+                                self._engine.transcribe,
+                                warmup_wav,
+                                self._config.target_sample_rate_hz,
+                                language=None,
+                                prompt=None,
+                            ).result()
                 httpd = _BridgeHTTPServer(
                     (self._config.host, self._config.port),
                     _BridgeRequestHandler,
@@ -2363,8 +2459,10 @@ def create_bridge_server(
     if engine is not None:
         resolved_engine = engine
     elif backend == "stream":
+        require_speech_detector()
         resolved_engine = StreamInferenceAdapter(model_id=model_id, device=device)
     else:
+        require_speech_detector()
         resolved_engine = Qwen3ASRInferenceAdapter(
             model_id=model_id,
             device=device,

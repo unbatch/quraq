@@ -9,7 +9,7 @@ if TYPE_CHECKING:
     from quraq import data, export, native, orthography, release, serve_bridge, training
     from quraq import eval as evaluation
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 
 _LAZY_SUBMODULES: dict[str, str] = {
     "data": "quraq.data",

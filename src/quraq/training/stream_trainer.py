@@ -41,6 +41,7 @@ from quraq.data.manifest import (
     read_manifest_jsonl,
     validate_safe_audio_path,
 )
+from quraq.speech_segmentation import resample_waveform, to_mono
 from quraq.training.losses import compute_utterance_cmi_weight
 from quraq.training.qwen3_asr_trainer import (
     TrainingGateError,
@@ -517,6 +518,7 @@ class QuraqStreamConfig:
     vocab_size: int = 4096
     blank_id: int = 4096
     convert_bn_to_ln: bool = True
+    # The three context fields are kept because released checkpoints store them; nothing reads them.
     chunk_duration_s: float = 0.32
     left_context_s: float = 2.0
     right_context_s: float = 0.16
@@ -1014,21 +1016,6 @@ def _resample_waveform_linear(waveform: Any, src_sr: int, dst_sr: int, np_mod: A
     return np_mod.interp(dst_positions, src_positions, waveform).astype(np_mod.float32)
 
 
-def _percentile(values: Sequence[float], q: float) -> float:
-    if not values:
-        return 0.0
-    ordered = sorted(values)
-    if len(ordered) == 1:
-        return float(ordered[0])
-    pos = (q / 100.0) * float(len(ordered) - 1)
-    lo = int(math.floor(pos))
-    hi = min(len(ordered) - 1, int(math.ceil(pos)))
-    if lo == hi:
-        return float(ordered[lo])
-    frac = pos - float(lo)
-    return float(ordered[lo] * (1.0 - frac) + ordered[hi] * frac)
-
-
 def _atomic_dir_commit(staging_dir: Path, target_dir: Path) -> None:
     """Atomically swap ``staging_dir`` into ``target_dir`` across POSIX and Windows."""
     backup_dir: Path | None = None
@@ -1173,8 +1160,9 @@ class QuraqStreamModelRuntime:
     """Runtime wrapper for ``Quraq-Stream-0.6B`` (ParakeetEncoder + LayerNorm + CTC head).
 
     Supports FP32 CMI-weighted CTC loss, greedy decoding, batch inference,
-    chunked streaming inference with latency telemetry, and ``safetensors``
-    checkpoint roundtrip serialization.
+    batch inference, and ``safetensors`` checkpoint roundtrip serialization. The encoder is
+    offline: cut recordings of more than half a minute at pauses first
+    (``quraq.speech_segmentation.cut_long_audio``).
     """
 
     def __init__(
@@ -1407,18 +1395,9 @@ class QuraqStreamModelRuntime:
         if not waveforms_16k:
             return []
 
-        prepared: list[Any] = list(waveforms_16k)
+        prepared: list[Any] = [to_mono(wav) for wav in waveforms_16k]
         if sr != self.config.sample_rate_hz:
-            np_mod = _lazy_import("numpy")
-            prepared = [
-                _resample_waveform_linear(
-                    np_mod.asarray(wav, dtype=np_mod.float32),
-                    sr,
-                    self.config.sample_rate_hz,
-                    np_mod,
-                )
-                for wav in prepared
-            ]
+            prepared = [resample_waveform(wav, sr, self.config.sample_rate_hz) for wav in prepared]
             sr = self.config.sample_rate_hz
 
         was_training = bool(getattr(self.module, "training", False))
@@ -1437,119 +1416,6 @@ class QuraqStreamModelRuntime:
                 )
         finally:
             self.module.train(was_training)
-
-    def transcribe_streaming_chunked(
-        self,
-        waveform_16k: Any,
-        chunk_s: float | None = None,
-        left_context_s: float | None = None,
-        right_context_s: float | None = None,
-    ) -> tuple[str, dict[str, float]]:
-        """Transcribe a single 16 kHz waveform in fixed-step chunks with left/right context.
-
-        Returns ``(transcript, latency_stats)`` where ``latency_stats`` includes
-        ``mean_chunk_ms``, ``p95_chunk_ms``, ``rtfx``, ``num_chunks``,
-        ``audio_duration_s``, and ``total_compute_ms``.
-        """
-        eff_chunk_s = _require_finite_float(
-            self.config.chunk_duration_s if chunk_s is None else chunk_s,
-            "chunk_s",
-            min_value=0.0,
-            strict_min=True,
-        )
-        eff_left_s = _require_finite_float(
-            self.config.left_context_s if left_context_s is None else left_context_s,
-            "left_context_s",
-            min_value=0.0,
-        )
-        eff_right_s = _require_finite_float(
-            self.config.right_context_s if right_context_s is None else right_context_s,
-            "right_context_s",
-            min_value=0.0,
-        )
-
-        sr = self.config.sample_rate_hz
-        total_samples = len(waveform_16k)
-        if total_samples == 0:
-            return (
-                "",
-                {
-                    "num_chunks": 0.0,
-                    "audio_duration_s": 0.0,
-                    "total_compute_ms": 0.0,
-                    "mean_chunk_ms": 0.0,
-                    "p95_chunk_ms": 0.0,
-                    "rtfx": 0.0,
-                },
-            )
-
-        chunk_samples = max(1, int(round(eff_chunk_s * sr)))
-        left_samples = int(round(eff_left_s * sr))
-        right_samples = int(round(eff_right_s * sr))
-        frame_rate = self.config.encoder_frame_rate_hz
-
-        emitted_frame_ids: list[int] = []
-        emitted_global_end = 0
-        chunk_latencies_ms: list[float] = []
-
-        was_training = bool(getattr(self.module, "training", False))
-        self.module.eval()
-        try:
-            with self._torch.no_grad():
-                for pos in range(0, total_samples, chunk_samples):
-                    end = min(total_samples, pos + chunk_samples)
-                    win_start = max(0, pos - left_samples)
-                    win_end = min(total_samples, end + right_samples)
-                    window_wav = waveform_16k[win_start:win_end]
-
-                    t0 = time.perf_counter()
-                    input_features, attn_mask = self._extract_features_pt(
-                        [window_wav], sample_rate=sr
-                    )
-                    logits, output_lengths = self.forward_logits(
-                        input_features, attention_mask=attn_mask
-                    )
-                    if self.device.type == "cuda" and hasattr(self._torch.cuda, "synchronize"):
-                        self._torch.cuda.synchronize(self.device)
-                    elapsed_ms = (time.perf_counter() - t0) * 1000.0
-                    chunk_latencies_ms.append(elapsed_ms)
-
-                    out_rows = _extract_argmax_sequences(logits, output_lengths)
-                    win_ids = out_rows[0]
-                    out_len = len(win_ids)
-                    if out_len > 0:
-                        win_start_f = int(round(float(win_start) * frame_rate / float(sr)))
-                        g_end = (
-                            win_start_f + out_len
-                            if end == total_samples
-                            else int(round(float(end) * frame_rate / float(sr)))
-                        )
-                        local_start = max(0, emitted_global_end - win_start_f)
-                        local_end = min(out_len, g_end - win_start_f)
-                        if local_end > local_start:
-                            emitted_frame_ids.extend(win_ids[local_start:local_end])
-                            emitted_global_end = max(emitted_global_end, win_start_f + local_end)
-        finally:
-            self.module.train(was_training)
-
-        collapsed = _ctc_collapse_frame_ids(emitted_frame_ids, self.config.blank_id)
-        transcript = "" if not collapsed else self.decode_ids(collapsed)
-
-        audio_duration_s = float(total_samples) / float(sr)
-        total_compute_ms = float(sum(chunk_latencies_ms))
-        mean_chunk_ms = total_compute_ms / float(len(chunk_latencies_ms))
-        p95_chunk_ms = _percentile(chunk_latencies_ms, 95.0)
-        rtfx = audio_duration_s / max(total_compute_ms / 1000.0, 1e-9)
-
-        stats: dict[str, float] = {
-            "num_chunks": float(len(chunk_latencies_ms)),
-            "audio_duration_s": audio_duration_s,
-            "total_compute_ms": total_compute_ms,
-            "mean_chunk_ms": mean_chunk_ms,
-            "p95_chunk_ms": p95_chunk_ms,
-            "rtfx": rtfx,
-        }
-        return transcript, stats
 
     def save_pretrained(
         self,

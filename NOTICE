@@ -31,18 +31,38 @@ Models used to prepare training data
 
 Datasets used to train the released models
 ------------------------------------------------------------------------
+The licence labels below are those of the copies the models were trained
+on. For four of them the original source says something else or leaves
+the question open; see docs/DATA_LICENSE_POLICY.md. We draw no legal
+conclusion. Anyone who needs certainty should ask the rights holders.
+
 - Kazakh Speech Corpus 2 (issai/Kazakh_Speech_Corpus_2) in the punctuated
   version govnejri/kazakh_speech_mfa_punctuation
-  ISSAI, Nazarbayev University; Jeti Labs. MIT License.
+  ISSAI, Nazarbayev University; Jeti Labs. Labelled MIT License on
+  Hugging Face. The ISSAI page
+  (https://issai.nu.edu.kz/kz-speech-corpus/) states Creative Commons
+  Attribution 4.0 International. As that page asks:
+  Our product uses ISSAI Kazakh Speech Corpus 2
+  (https://doi.org/10.48342/m90y-aj02), which is available under a
+  Creative Commons Attribution 4.0 International License.
 
 - YODAS-Granary (espnet/yodas-granary), derived from YODAS2 and Granary
-  ESPnet contributors; NVIDIA Corporation. CC-BY-3.0.
+  ESPnet contributors; NVIDIA Corporation. Labelled CC-BY-3.0. The label
+  is the YouTube uploader's statement. The ids in the dataset are not
+  YouTube video ids, so the uploaders cannot be credited one by one.
 
-- farabi-lab/kazakh-stt
-  Farabi Lab. Academic Free License 3.0.
+- farabi-lab/kazakh-stt (Kazakh Speech Dataset, KSD)
+  Al-Farabi Kazakh National University; Farabi Lab. Labelled Academic
+  Free License 3.0 on Hugging Face
+  (https://huggingface.co/datasets/farabi-lab/kazakh-stt). The same
+  corpus is published on OpenSLR as SLR140 under CC BY-SA 3.0
+  (https://www.openslr.org/140/). 98.8 h were used in training.
 
 - ToneBooks (Vikhrmodels/ToneBooks)
-  VikhrModels. Apache License 2.0.
+  VikhrModels. Labelled Apache License 2.0. Its source,
+  its5Q/bigger-ru-book (https://huggingface.co/datasets/its5Q/bigger-ru-book),
+  states no licence. The recordings are audiobook fragments read by
+  named narrators. 79.5 h were used in training.
 
 - SOVA RuDevices (bond005/sova_rudevices)
   SOVA; packaged by bond005. CC-BY-4.0.

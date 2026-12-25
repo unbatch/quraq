@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "quraq"
-version = "1.0.0"
+version = "1.0.1"
 description = "Trilingual Kazakh-Russian-English code-switching Speech-to-Text framework, data/eval engine, and training recipes by Unbatch."
 readme = "README.md"
 license = "Apache-2.0"
@@ -30,6 +30,13 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+serve = [
+    "numpy>=1.26",
+    "scipy>=1.14.0",
+    "silero-vad>=6.3",
+    "onnxruntime>=1.16.1",
+    "soundfile>=0.13.0",
+]
 stream = [
     "torch>=2.6.0",
     "transformers>=5.23.0",
@@ -38,6 +45,8 @@ stream = [
     "sentencepiece>=0.2.0",
     "soundfile>=0.13.0",
     "scipy>=1.14.0",
+    "silero-vad>=6.3",
+    "onnxruntime>=1.16.1",
 ]
 train = [
     "torch>=2.6.0",
@@ -52,6 +61,8 @@ train = [
     "scipy>=1.14.0",
 ]
 dev = [
+    "numpy>=1.26",
+    "scipy>=1.14.0",
     "pytest>=8.3.0",
     "ruff>=0.9.0",
     "ty>=1.5.0",

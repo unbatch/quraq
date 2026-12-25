@@ -714,7 +714,7 @@ class HFReleaseSpec:
     training_datasets: tuple[str, ...] = ()
     eval_only_datasets: tuple[str, ...] = ()
     training_hours: float | None = None
-    version: str = "1.0.0"
+    version: str = "1.0.1"
     copy_weights: bool = False
     model_card: Path | None = None
 
@@ -1418,16 +1418,25 @@ def _render_quickstart_snippet(spec: HFReleaseSpec) -> str:
         return "\n".join(
             [
                 "```python",
+                "import soundfile as sf",
                 "import torch",
                 "from qwen_asr import Qwen3ASRModel",
+                "from quraq.speech_segmentation import cut_long_audio",
                 "",
+                "# Avoids very slow first calls on audio of new lengths:",
+                "torch.backends.cuda.enable_cudnn_sdp(False)",
                 "model = Qwen3ASRModel.from_pretrained(",
                 f"    {repo_literal},",
                 "    dtype=torch.bfloat16,",
                 '    device_map="auto",',
                 ")",
-                'results = model.transcribe(audio="sample.wav", language=None)',
-                "print(results[0].text)",
+                'audio, rate = sf.read("sample.wav", dtype="float32")',
+                "# Cut at pauses and drop non-speech (needs: pip install silero-vad onnxruntime).",
+                "pieces = cut_long_audio(audio, rate)",
+                "results = (",
+                "    model.transcribe([(p, rate) for p in pieces]) if pieces else []",
+                ")",
+                'print(" ".join(r.text for r in results))',
                 "```",
             ]
         )
@@ -1459,6 +1468,7 @@ def _render_quickstart_snippet(spec: HFReleaseSpec) -> str:
             "```python",
             "import soundfile as sf",
             "import torch",
+            "from quraq.speech_segmentation import cut_long_audio",
             "from quraq.training.stream_trainer import QuraqStreamModelRuntime",
             "",
             "runtime = QuraqStreamModelRuntime.from_pretrained(",
@@ -1467,8 +1477,10 @@ def _render_quickstart_snippet(spec: HFReleaseSpec) -> str:
             "    dtype=torch.float32,",
             ")",
             'waveform, sr = sf.read("sample.wav", dtype="float32")',
-            "transcripts = runtime.transcribe_batch([waveform], sample_rate=sr)",
-            "print(transcripts[0])",
+            "# Cut at pauses and drop non-speech (needs: pip install silero-vad onnxruntime).",
+            'pieces = cut_long_audio(waveform, sr, model="stream")',
+            "transcripts = runtime.transcribe_batch(pieces, sample_rate=sr)",
+            'print(" ".join(transcripts))',
             "```",
         ]
     )

@@ -49,11 +49,11 @@ def _write_sine_wav(path: Path, *, sr: int = 16_000, duration_s: float = 0.5) ->
 
 
 def test_version_and_public_exports(capsys: pytest.CaptureFixture[str]) -> None:
-    assert quraq.__version__ == "1.0.0"
+    assert quraq.__version__ == "1.0.1"
     with pytest.raises(SystemExit) as exc_info:
         cli.main(["--version"])
     assert exc_info.value.code == 0
-    assert "1.0.0" in capsys.readouterr().out
+    assert "1.0.1" in capsys.readouterr().out
     assert hasattr(quraq, "native")
     assert hasattr(quraq, "export")
     assert hasattr(quraq, "serve_bridge")

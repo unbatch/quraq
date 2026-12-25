@@ -976,7 +976,7 @@ dependencies = [
 
 [[package]]
 name = "quraq-dataprep"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "clap",
  "claxon",
@@ -993,7 +993,7 @@ dependencies = [
 
 [[package]]
 name = "quraq-serve"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "axum",
  "bytes",
@@ -1015,7 +1015,7 @@ dependencies = [
 
 [[package]]
 name = "quraq-text"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "clap",
  "serde",

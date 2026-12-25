@@ -2672,7 +2672,7 @@ class TestSalmRegressions:
         defaults.update(overrides)
         return SALMTrainConfig(**defaults)
 
-    def test_critical_1_whisper_encoder_save_reload_roundtrip_and_missing_keys_fail_closed(
+    def test_whisper_encoder_save_reload_roundtrip_and_missing_keys_fail_closed(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         mods, _ = _make_fake_torch_bundle()
@@ -2789,7 +2789,7 @@ class TestSalmRegressions:
         with pytest.raises(RuntimeError, match="missing encoder keys"):
             _load_audio_encoder("openai/whisper-large-v3-turbo")
 
-    def test_critical_2_qwen35_remap_variants_tied_lm_head_mtp_and_strict_verification(
+    def test_qwen35_remap_variants_tied_lm_head_mtp_and_strict_verification(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # 1. All 6 prefix remap variants + mtp.* / visual.* dropped.
@@ -2939,7 +2939,7 @@ class TestSalmRegressions:
         with pytest.raises(RuntimeError, match="strict weight verification"):
             _load_text_only_llm(str(ckpt_dir))
 
-    def test_critical_3_lora_resume_is_trainable_and_rejects_use_lora_false(
+    def test_lora_resume_is_trainable_and_rejects_use_lora_false(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         mods, _ = _make_fake_torch_bundle()
@@ -3033,7 +3033,7 @@ class TestSalmRegressions:
         with pytest.raises(ValueError, match="use_lora=False on a PEFT/LoRA LLM"):
             configure_salm_trainable_params(loaded_rt, cfg_full)
 
-    def test_high_1_chunked_ce_zero_copy_bf16_matmul_and_fp32_ce_under_autocast(
+    def test_chunked_ce_zero_copy_bf16_matmul_and_fp32_ce_under_autocast(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         mods, fake_f = _make_fake_torch_bundle()
@@ -3069,7 +3069,7 @@ class TestSalmRegressions:
         assert autocast_calls == [("cuda", False), ("cuda", False)]
         assert fake_f.ce_logits_dtypes == ["float32", "float32"]
 
-    def test_medium_1_lora_config_passes_causal_lm_task_type(
+    def test_lora_config_passes_causal_lm_task_type(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         mods, _ = _make_fake_torch_bundle()
@@ -3140,7 +3140,7 @@ class TestSalmRegressions:
         assert len(lora_cfg_kwargs) == 1
         assert lora_cfg_kwargs[0]["task_type"] == "TASK_CAUSAL_LM"
 
-    def test_medium_2_validate_resume_arch_compatibility(self, tmp_path: Path) -> None:
+    def test_validate_resume_arch_compatibility(self, tmp_path: Path) -> None:
         loaded = QuraqSALMConfig(
             encoder_dim=1280,
             llm_hidden_size=2560,
@@ -3167,7 +3167,7 @@ class TestSalmRegressions:
         with pytest.raises(ValueError, match="encoder_dim"):
             _validate_resume_arch_compatibility(loaded, cfg_bad)
 
-    def test_medium_3_whisper_embed_positions_stays_permanently_frozen(
+    def test_whisper_embed_positions_stays_permanently_frozen(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         mods, _ = _make_fake_torch_bundle()
@@ -3207,7 +3207,7 @@ class TestSalmRegressions:
         assert enc.layer0_weight.requires_grad is True
         assert counts["encoder"] == 2
 
-    def test_medium_4_save_pretrained_skips_frozen_llm_unless_explicit(
+    def test_save_pretrained_skips_frozen_llm_unless_explicit(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         mods, _ = _make_fake_torch_bundle()
@@ -3255,7 +3255,7 @@ class TestSalmRegressions:
             "D:sub/model.safetensors",
         ],
     )
-    def test_medium_5_safetensors_index_rejects_shard_path_traversal(
+    def test_safetensors_index_rejects_shard_path_traversal(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bad_shard: str
     ) -> None:
         ckpt_dir = tmp_path / "malicious_ckpt"
@@ -3378,7 +3378,7 @@ class TestSalmRegressions:
         }
         assert opened_paths == [str(blob_file.resolve(strict=True))]
 
-    def test_medium_6_audio_projector_per_stage_zero_mask_with_nonzero_conv_bias_ln6(
+    def test_audio_projector_per_stage_zero_mask_with_nonzero_conv_bias_ln6(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         mods, _ = _make_fake_torch_bundle()
@@ -3413,7 +3413,7 @@ class TestSalmRegressions:
         ):
             assert abs(a - b) < 1e-6
 
-    def test_low_1_validation_loss_weighted_by_valid_token_weights(self) -> None:
+    def test_validation_loss_weighted_by_valid_token_weights(self) -> None:
         mods, _ = _make_fake_torch_bundle()
         fake_torch = mods["torch"]
 

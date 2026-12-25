@@ -330,7 +330,7 @@ def test_stream_and_qwen3_adapters_with_injected_cpu_runtimes() -> None:
         device="cpu",
         runtime=_FakeStreamRuntime(),
     )
-    res = stream_adapter.transcribe([0.1] * 640, 16_000, language="kk")
+    res = stream_adapter.transcribe([0.1] * 16_000, 16_000, language="kk")
     assert res.text == "Сәлем әлем"
     assert res.language == "Kazakh"
     assert res.confidence is not None
@@ -359,7 +359,7 @@ def test_stream_and_qwen3_adapters_with_injected_cpu_runtimes() -> None:
         device="cpu",
         model=_FakeQwenModel(),
     )
-    q_res = qwen_adapter.transcribe([0.05] * 160, 16_000, language="kk", prompt="Kubernetes")
+    q_res = qwen_adapter.transcribe([0.05] * 16_000, 16_000, language="kk", prompt="Kubernetes")
     assert q_res.text == "Біз Kubernetes-те deploy жасадық."
     assert q_res.language == "kk"
     assert q_res.confidence == pytest.approx(0.97)
@@ -1259,7 +1259,7 @@ def test_stream_adapter_over_http_returns_genuine_ctc_confidence_and_method_guar
         conn.close()
 
         # Invalid response_format -> 400 Bad Request
-        wav_bytes = _make_sine_wav(0.1)
+        wav_bytes = _make_sine_wav(0.5)
         ct_bad, body_bad = encode_multipart_form_data(
             {"response_format": "xml"},
             file_field="file",
@@ -2008,11 +2008,11 @@ def test_qwen3_adapter_load_registers_checkpoint_kazakh_in_supported_languages(
     assert "Kazakh" in fake_utils_mod.SUPPORTED_LANGUAGES  # type: ignore[attr-defined]
     assert "Kazakh" in fake_qwen3_mod.SUPPORTED_LANGUAGES  # type: ignore[attr-defined]
 
-    res_kk = adapter.transcribe([0.05] * 160, 16_000, language="kk")
+    res_kk = adapter.transcribe([0.05] * 16_000, 16_000, language="kk")
     assert res_kk.text == "Сәлем, Қазақстан!"
     assert res_kk.language == "Kazakh"
 
-    res_kazakh = adapter.transcribe([0.05] * 160, 16_000, language="Kazakh")
+    res_kazakh = adapter.transcribe([0.05] * 16_000, 16_000, language="Kazakh")
     assert res_kazakh.text == "Сәлем, Қазақстан!"
     assert res_kazakh.language == "Kazakh"
 
@@ -2044,7 +2044,7 @@ def test_qwen3_adapter_retries_auto_lid_on_unsupported_language_without_http_500
 
     adapter = Qwen3ASRInferenceAdapter("quraq-1.7b", device="cpu", model=_StrictMockModel())
     cfg = BridgeServerConfig(host="127.0.0.1", port=0, allow_soundfile=False)
-    wav_bytes = _make_sine_wav(0.05)
+    wav_bytes = _make_sine_wav(0.5)
 
     with QuraqServeBridgeServer(adapter, config=cfg) as server:
         # 1. OpenAI ISO code "kk" normalizes to "Kazakh" and succeeds directly.
@@ -2184,7 +2184,7 @@ def test_qwen3_language_validation_eager_default_non_lang_error_and_precheck(
         model=_DefaultLangModel(),
     )
     assert default_adapter._default_language == "Kazakh"
-    default_adapter.transcribe([0.05] * 160, 16_000)
+    default_adapter.transcribe([0.05] * 16_000, 16_000)
     assert default_seen == ["Kazakh"]
 
     # (c) Pre-check fallback when model declares support_languages -> single call with None.
@@ -2218,7 +2218,7 @@ def test_qwen3_language_validation_eager_default_non_lang_error_and_precheck(
         device="cpu",
         model=_DeclaredLangModel(),
     )
-    res_pre = precheck_adapter.transcribe([0.05] * 160, 16_000, language="Klingon")
+    res_pre = precheck_adapter.transcribe([0.05] * 16_000, 16_000, language="Klingon")
     assert res_pre.text == "Precheck auto-LID"
     assert precheck_seen == [None]  # Single call directly with None (no wasted failing attempt)
 
@@ -2244,7 +2244,7 @@ def test_qwen3_language_validation_eager_default_non_lang_error_and_precheck(
         model=_CorruptAudioModel(),
     )
     with pytest.raises(ValueError, match="corrupt audio shape"):
-        corrupt_adapter.transcribe([0.05] * 160, 16_000, language="kk")
+        corrupt_adapter.transcribe([0.05] * 16_000, 16_000, language="kk")
     assert corrupt_calls == 1
 
     # Also verify over live HTTP server -> HTTP 500 inference_error, still called once.
@@ -2254,7 +2254,7 @@ def test_qwen3_language_validation_eager_default_non_lang_error_and_precheck(
         ct, body = encode_multipart_form_data(
             {"language": "kk"},
             file_field="file",
-            file_bytes=_make_sine_wav(0.05),
+            file_bytes=_make_sine_wav(0.5),
         )
         conn = http.client.HTTPConnection(server.host, server.port, timeout=5.0)
         conn.request(
@@ -2311,9 +2311,8 @@ def test_bcp47_locales_codeswitch_auto_lid_and_stock_model_kazakh_preservation()
     assert "English" in extracted
 
 
-def test_stream_adapter_short_silence_padding_language_norm_and_long_chunking() -> None:
+def test_stream_adapter_silence_gate_and_language_norm() -> None:
     received_lens: list[int] = []
-    chunked_called_lens: list[int] = []
 
     class _Cfg:
         blank_id = 2
@@ -2330,38 +2329,31 @@ def test_stream_adapter_short_silence_padding_language_norm_and_long_chunking() 
         def decode_ids(self, ids: list[int]) -> str:
             return "Сәлем" if ids else ""
 
-        def transcribe_streaming_chunked(self, waveform: Any) -> tuple[str, dict[str, float]]:
-            chunked_called_lens.append(len(waveform))
-            return ("Ұзақ жазба", {"num_chunks": 23.0})
-
     adapter = StreamInferenceAdapter(
         "quraq-stream-0.6b", device="cpu", runtime=_FakeStreamRuntime()
     )
 
-    # 1. Short silent clip (<640 samples, peak <1e-6) -> "" without calling forward_logits.
+    # 1. Silent clip (peak <1e-6) -> "" without calling forward_logits.
     res_sil = adapter.transcribe([0.0] * 160, 16_000, language="auto")
     assert res_sil.text == ""
     assert res_sil.language is None
     assert res_sil.confidence is None
     assert received_lens == []
 
-    # 2. Short non-silent clip (<640 samples) -> padded to 640 samples + BCP-47 language normalized.
-    res_short = adapter.transcribe([0.2] * 160, 16_000, language="kk-KZ")
+    # 2. Clip without speech (below the detector threshold) -> "" without calling forward_logits.
+    res_quiet = adapter.transcribe([0.0005] * 16_000, 16_000, language="kk")
+    assert res_quiet.text == ""
+    assert received_lens == []
+
+    # 3. Speech: BCP-47 language normalized.
+    res_short = adapter.transcribe([0.2] * 16_000, 16_000, language="kk-KZ")
     assert res_short.text == "Сәлем"
     assert res_short.language == "Kazakh"
-    assert received_lens == [640]
+    assert received_lens == [16_000]
 
-    # 3. Code-switching language tag normalizes to None on stream adapter too.
-    res_cs = adapter.transcribe([0.2] * 640, 16_000, language="kk-ru")
+    # 4. Code-switching language tag normalizes to None on stream adapter too.
+    res_cs = adapter.transcribe([0.2] * 16_000, 16_000, language="kk-ru")
     assert res_cs.language is None
-
-    # 4. Long clip (>45s) delegates to runtime.transcribe_streaming_chunked instead of O(T^2).
-    long_wav = [0.05] * (46 * 16_000)
-    res_long = adapter.transcribe(long_wav, 16_000, language="kk")
-    assert res_long.text == "Ұзақ жазба"
-    assert res_long.language == "Kazakh"
-    assert chunked_called_lens == [46 * 16_000]
-    assert len(received_lens) == 2  # forward_logits NOT called for 46s audio
 
 
 def test_clean_speech_end_to_end_multipart_default_override_and_validation(tmp_path: Path) -> None:
@@ -2515,7 +2507,7 @@ def test_preload_healthz_readiness_bounded_queue_and_inference_timeout() -> None
         max_pending_requests=1,
         request_timeout_s=2.0,
     )
-    wav_bytes = _make_sine_wav(0.05)
+    wav_bytes = _make_sine_wav(0.5)
 
     with QuraqServeBridgeServer(engine, config=cfg) as server:
         assert server.is_ready
@@ -2798,7 +2790,7 @@ def test_stream_adapter_rejects_nan_regardless_of_position() -> None:
 
 
 def test_semaphore_back_to_back_max_pending_1_and_post_504_recovery() -> None:
-    wav_bytes = _make_sine_wav(0.05)
+    wav_bytes = _make_sine_wav(0.5)
 
     # 1. Sequential back-to-back requests with max_pending_requests=1 must never get spurious 503.
     fast_engine = CallableInferenceAdapter(
@@ -2880,7 +2872,7 @@ def test_semaphore_back_to_back_max_pending_1_and_post_504_recovery() -> None:
 def test_clean_speech_control_chars_oversized_and_long_output_fallback(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    wav_bytes = _make_sine_wav(0.05)
+    wav_bytes = _make_sine_wav(0.5)
     huge_text = "а" * 200_050  # exceeds CleanSpeechConfig.max_input_chars (200_000)
 
     engine = CallableInferenceAdapter(
@@ -3077,7 +3069,7 @@ def test_preload_and_warmup_run_on_same_persistent_worker_before_ready() -> None
         # First real HTTP request runs on the exact same warm persistent worker thread.
         res = post_transcription_request(
             server.base_url,
-            _make_sine_wav(0.05),
+            _make_sine_wav(0.5),
             response_format="json",
         )
         assert res.text == "warmed"

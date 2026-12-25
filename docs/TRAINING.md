@@ -22,10 +22,10 @@ Final training corpus: 1,480.6 h, 965,463 utterances.
 
 | Source | Language | Hours | Licence |
 |---|---|---:|---|
-| [`govnejri/kazakh_speech_mfa_punctuation`](https://huggingface.co/datasets/govnejri/kazakh_speech_mfa_punctuation) (KSC2 with punctuation) | kk | 525.0 | MIT |
-| [`espnet/yodas-granary`](https://huggingface.co/datasets/espnet/yodas-granary) | ru, en | 497.5 | CC-BY-3.0 |
-| [`farabi-lab/kazakh-stt`](https://huggingface.co/datasets/farabi-lab/kazakh-stt) (mobile phones) | kk | 98.8 | AFL-3.0 |
-| [`Vikhrmodels/ToneBooks`](https://huggingface.co/datasets/Vikhrmodels/ToneBooks) | ru | 79.5 | Apache-2.0 |
+| [`govnejri/kazakh_speech_mfa_punctuation`](https://huggingface.co/datasets/govnejri/kazakh_speech_mfa_punctuation) (KSC2 with punctuation) | kk | 525.0 | MIT on Hugging Face; CC BY 4.0 on the [ISSAI page](https://issai.nu.edu.kz/kz-speech-corpus/) |
+| [`espnet/yodas-granary`](https://huggingface.co/datasets/espnet/yodas-granary) | ru, en | 497.5 | CC-BY-3.0 (the uploaders' label) |
+| [`farabi-lab/kazakh-stt`](https://huggingface.co/datasets/farabi-lab/kazakh-stt) (mobile phones) | kk | 98.8 | AFL-3.0 on Hugging Face; CC BY-SA 3.0 on [OpenSLR](https://www.openslr.org/140/) |
+| [`Vikhrmodels/ToneBooks`](https://huggingface.co/datasets/Vikhrmodels/ToneBooks) | ru | 79.5 | Apache-2.0; the source dataset states no licence |
 | [`bond005/sova_rudevices`](https://huggingface.co/datasets/bond005/sova_rudevices) (noisy devices) | ru | 59.8 | CC-BY-4.0 |
 | Long clips stitched from the sources above | kk, ru, en | 108.7 | as sources |
 | Code-switching splices of the sources above, with monolingual controls | mixed | 98.6 | as sources |
@@ -35,9 +35,17 @@ Text preparation:
 
 - Punctuation and casing for `kazakh-stt` and `sova_rudevices` were restored with `issai/Qwen3.5-4B-Kazakh-OptimizedTokenizer`. An utterance was kept only if the words did not change. That script is not part of this repository.
 - Spelled-out numbers, dates and percentages were converted to digits with `quraq data apply-itn` (54,583 utterances changed).
-- Every manifest passed the licence gate in `commercial_clean` mode. See [DATA_LICENSE_POLICY.md](DATA_LICENSE_POLICY.md).
+- Every manifest passed the licence gate in `commercial_clean` mode. The gate checks the licence label of the copy, so it does not settle the questions below. See [DATA_LICENSE_POLICY.md](DATA_LICENSE_POLICY.md).
 
-`InflexionLab/Aralas` and `Joarnixon/open-stt-calls` were never used for training. They appear only as evaluation sets.
+### Licence notes
+
+Four sources have licence questions: KSD (98.8 h), ToneBooks (79.5 h), KSC2 (525.0 h) and `yodas-granary` (497.5 h). The facts, with links, are in [DATA_LICENSE_POLICY.md](DATA_LICENSE_POLICY.md#open-licence-questions-about-the-10-training-data). We draw no legal conclusion. The ISSAI notice for KSC2 is in [NOTICE](../NOTICE).
+
+### KSC2 test clips are in the training data
+
+The Hugging Face copy of KSC2 that we trained on (`govnejri/kazakh_speech_mfa_punctuation`) has no information about splits, and it contains clips of the official KSC2 test set. [`meetkai/kazakh-asr-eval`](https://huggingface.co/datasets/meetkai/kazakh-asr-eval) publishes 6,703 clips sampled from that test set. 3,017 of them (45%) match training rows of Quraq 1.0 by text and duration. The sample does not cover the whole test set, so more may be in the training data. We publish no KSC2 test result, and a KSC2 test result for Quraq 1.0 is not valid.
+
+`InflexionLab/Aralas` was never used for training. `Joarnixon/open-stt-calls` was not a training source either, but 8 of its 500 test clips are the same recordings as clips in the SOVA training part; see [BENCHMARKS.md](BENCHMARKS.md#overlap-between-training-and-test-data).
 
 ## Quraq-1.7B
 

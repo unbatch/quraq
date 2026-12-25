@@ -51,7 +51,7 @@ datasets:
     license: AFL-3.0
     split: train
     approx_hours: 554
-    notes: "Mobile-phone Kazakh speech corpus (OSI-approved permissive AFL-3.0, gated=auto)."
+    notes: "Mobile-phone Kazakh speech corpus, 554 h (98.8 h used for Quraq 1.0); AFL-3.0 on Hugging Face, CC BY-SA 3.0 on OpenSLR, gated=auto."
 
   # --- Russian (RU: 0.28 total) ---
   - id: espnet/yodas-granary

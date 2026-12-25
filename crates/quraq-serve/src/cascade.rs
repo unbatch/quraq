@@ -140,7 +140,8 @@ impl CascadeRouter {
         if is_final && self.policy.always_refine_final {
             return Some(EscalationReason::AlwaysRefineFinal);
         }
-        // Long clips are decoded in chunks and carry no confidence; treat unknown as low.
+        // The model server reports a confidence for every non-empty draft, long clips included.
+        // A draft without one comes from a backend that cannot rate its output: treat it as low.
         if draft
             .confidence
             .is_none_or(|conf| conf < self.policy.confidence_threshold)

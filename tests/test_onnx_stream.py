@@ -165,6 +165,7 @@ def _make_fake_torch() -> Any:
     torch_mod.float32 = "float32"  # type: ignore[attr-defined]
     torch_mod.long = "int64"  # type: ignore[attr-defined]
     torch_mod.tensor = lambda data, dtype=None: data  # type: ignore[attr-defined]
+    torch_mod.from_numpy = lambda array: array  # type: ignore[attr-defined]
     torch_mod.no_grad = contextlib.nullcontext  # type: ignore[attr-defined]
     return torch_mod
 

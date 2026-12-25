@@ -999,6 +999,7 @@ async fn cascade_selective_fallback_silence_skip_and_non_empty_draft_guard() -> 
 
 #[tokio::test]
 async fn upload_draft_without_confidence_escalates_to_flagship() -> TestResult {
+    // A non-empty draft whose backend reports no confidence counts as unreliable.
     let stream = Arc::new(MockBackend::new("quraq-stream-0.6b", "ұзақ жазба", None));
     let flagship = Arc::new(MockBackend::new("quraq-1.7b", "Ұзақ жазба.", None));
     let app = build_router(Arc::new(AppState::new(
