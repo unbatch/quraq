@@ -175,6 +175,8 @@ Clips without speech: 300 clips of 2 to 20 s with white, pink and brown noise, m
 
 The speech check needs 0.2 s of detected speech. It emptied 2 of the 5,873 test clips, both short phrases, one from `sova_ru` and one from `open_calls_ru`. On 400 clips without speech (the 300 above and 100 more, including music and environmental sounds) text was still written for 8 clips by Quraq-1.7B and 5 by Quraq-Stream-0.6B. Clips of up to 28 s (Stream) or 35 s (1.7B) reach the models unchanged.
 
+**Pauses inside a recording.** Two FLEURS phrases were joined with 60 s of silence or music between them and sent through the 1.0.1 gateway, 120 recordings of each kind. Extra words appeared in the gap in 10 of 120 recordings with music (three tracks) and in 2 of 120 with silence. With music the WER of the recording was 5.5 to 6.0 pp higher than for the two phrases sent one by one. Cut music out of a recording before you send it if you can.
+
 Through the 1.0.1 server the suites give:
 
 | Test set | Quraq-1.7B | Quraq-Stream-0.6B |

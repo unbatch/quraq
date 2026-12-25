@@ -53,7 +53,7 @@ Both models were trained on clips of at most 28 s. Before a model sees a recordi
 
 - No speech: the transcript is empty and no model is called. In `auto` mode an empty draft is not escalated either.
 - Speech, at most 28 s (Quraq-Stream-0.6B) or 35 s (Quraq-1.7B): the recording goes to the model as it is.
-- Longer: it is cut at pauses into pieces: at most 12 s for Quraq-Stream-0.6B, at most 25 s for Quraq-1.7B. Each piece is decoded on its own and the texts are joined. The confidence of the Stream model is the mean over the pieces, weighted by their length in tokens, so the gateway can rate it. Long gaps with silence, noise, music or tones are dropped, and pieces without speech are not decoded.
+- Longer: it is cut at pauses into pieces: at most 12 s for Quraq-Stream-0.6B, at most 25 s for Quraq-1.7B. Each piece is decoded on its own and the texts are joined. The confidence of the Stream model is the mean over the pieces, weighted by their length in tokens, so the gateway can rate it. Long gaps with silence, noise or tones are normally dropped, and pieces without speech are not decoded. Music between two phrases is not always recognised as such and can add words, see [BENCHMARKS](BENCHMARKS.md#long-recordings-and-recordings-without-speech).
 - The detector runs on a copy whose level is raised (the 95th-percentile frame level to −26 dBFS, at most +30 dB), so quiet speech is found; the models get the original audio.
 
 Version 1.0.0 decoded long recordings in one pass with Quraq-1.7B and, above 45 s, with 320 ms chunks with Quraq-Stream-0.6B. See the [changelog](../CHANGELOG.md).

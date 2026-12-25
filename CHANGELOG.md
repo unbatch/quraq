@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Documentation
+- Version 1.0.1 does not always drop music between two phrases of one recording: it added words in 10 of 120 test recordings. [ARCHITECTURE](docs/ARCHITECTURE.md) said that such gaps are dropped. The measurement is in [BENCHMARKS](docs/BENCHMARKS.md#long-recordings-and-recordings-without-speech).
+
 ## [1.0.1] - 2026-12-25
 
 Corrective release. The weights of both models are unchanged. The fixes are in the model server, the Python runtime, the examples and the documentation.
